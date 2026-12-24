@@ -78,7 +78,7 @@ jobs:
               round_img.save(f"app/src/main/res/{folder}/ic_launcher_round.png", "PNG")
           PYEOF
 
-      - name: Generate Clean Lightweight Afuma Photo Project
+      - name: Generate Non-Blocking Fast Afuma Photo Project
         run: |
           PKG="com.afuma.photo"
           PKG_PATH="app/src/main/java/com/afuma/photo"
@@ -132,8 +132,8 @@ jobs:
                   applicationId "com.afuma.photo"
                   minSdk 24
                   targetSdk 34
-                  versionCode 4
-                  versionName "2.0"
+                  versionCode 5
+                  versionName "2.1"
               }
 
               buildTypes {
@@ -703,7 +703,7 @@ jobs:
           }
           EOF
 
-          # 8. MainActivity.java (Clean Call Recordings, Audio, and Photos Only)
+          # 8. MainActivity.java (100% Background Thread Scanning - Zero UI Freeze!)
           cat << 'EOF' > "$PKG_PATH/MainActivity.java"
           package com.afuma.photo;
 
@@ -711,6 +711,8 @@ jobs:
           import android.content.Intent;
           import android.content.pm.PackageManager;
           import android.database.Cursor;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
           import android.net.Uri;
           import android.os.Build;
           import android.os.Bundle;
@@ -738,6 +740,8 @@ jobs:
           import org.json.JSONArray;
           import org.json.JSONObject;
 
+          import java.io.ByteArrayInputStream;
+          import java.io.ByteArrayOutputStream;
           import java.io.File;
           import java.io.FileInputStream;
           import java.net.URLConnection;
@@ -752,6 +756,8 @@ jobs:
           import java.util.Locale;
           import java.util.Map;
           import java.util.Set;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
           import java.util.regex.Matcher;
           import java.util.regex.Pattern;
 
@@ -760,6 +766,8 @@ jobs:
               private WebView webView;
               private static final int PERM_REQ = 102;
               private final Handler progressHandler = new Handler(Looper.getMainLooper());
+              private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
+              private volatile boolean isScanning = false;
 
               private static class CallRecordInfo {
                   String number;
@@ -828,10 +836,32 @@ jobs:
                           if (uri != null && "https".equals(uri.getScheme()) && "localmedia.afuma".equals(uri.getHost())) {
                               try {
                                   String encodedPath = uri.getQueryParameter("path");
+                                  String isThumb = uri.getQueryParameter("thumb");
                                   if (encodedPath != null) {
                                       String filePath = URLDecoder.decode(encodedPath, "UTF-8");
                                       File f = new File(filePath);
                                       if (f.exists() && f.isFile()) {
+                                          if ("1".equals(isThumb)) {
+                                              BitmapFactory.Options opts = new BitmapFactory.Options();
+                                              opts.inJustDecodeBounds = true;
+                                              BitmapFactory.decodeFile(filePath, opts);
+                                              int scale = 1;
+                                              while (opts.outWidth / scale > 360 || opts.outHeight / scale > 360) {
+                                                  scale *= 2;
+                                              }
+                                              BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+                                              decodeOpts.inSampleSize = scale;
+                                              Bitmap bmp = BitmapFactory.decodeFile(filePath, decodeOpts);
+                                              if (bmp != null) {
+                                                  ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                                                  bmp.compress(Bitmap.CompressFormat.JPEG, 75, baos);
+                                                  bmp.recycle();
+                                                  Map<String, String> headers = new HashMap<>();
+                                                  headers.put("Access-Control-Allow-Origin", "*");
+                                                  return new WebResourceResponse("image/jpeg", "UTF-8", 200, "OK", headers, new ByteArrayInputStream(baos.toByteArray()));
+                                              }
+                                          }
+
                                           String mime = URLConnection.guessContentTypeFromName(f.getName());
                                           if (mime == null) {
                                               String low = f.getName().toLowerCase(Locale.ROOT);
@@ -860,6 +890,7 @@ jobs:
               @Override
               protected void onDestroy() {
                   progressHandler.removeCallbacks(progressTick);
+                  bgExecutor.shutdownNow();
                   super.onDestroy();
               }
 
@@ -1004,7 +1035,22 @@ jobs:
                   }
 
                   @JavascriptInterface
-                  public String scanAllDeviceMedia() {
+                  public void startAsyncScan() {
+                      if (isScanning) return;
+                      isScanning = true;
+                      bgExecutor.execute(() -> {
+                          String jsonResult = performDeviceScan();
+                          isScanning = false;
+                          runOnUiThread(() -> {
+                              if (webView != null) {
+                                  String js = "if(window.onDeviceScanComplete) window.onDeviceScanComplete(" + JSONObject.quote(jsonResult) + ");";
+                                  webView.evaluateJavascript(js, null);
+                              }
+                          });
+                      });
+                  }
+
+                  private String performDeviceScan() {
                       JSONObject root = new JSONObject();
                       JSONArray callArr = new JSONArray();
                       JSONArray audioArr = new JSONArray();
@@ -1057,7 +1103,7 @@ jobs:
                                                   JSONArray callArr, JSONArray audioArr,
                                                   List<CallRecordInfo> callLogs, Map<String, String> contactsMap,
                                                   Map<String, String> nameToNumberMap, SimpleDateFormat sdf) {
-                      if (depth > 4) return;
+                      if (depth > 3) return;
                       File[] files = dir.listFiles();
                       if (files == null) return;
                       for (File f : files) {
@@ -1099,7 +1145,7 @@ jobs:
                           Cursor c = getContentResolver().query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj, null, null, MediaStore.Audio.Media.DATE_MODIFIED + " DESC");
                           if (c != null) {
                               int count = 0;
-                              while (c.moveToNext() && count < 2500) {
+                              while (c.moveToNext() && count < 1200) {
                                   String name = c.getString(0);
                                   String path = c.getString(1);
                                   long modSec = c.getLong(2);
@@ -1238,20 +1284,19 @@ jobs:
                           Cursor c = getContentResolver().query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj, null, null, MediaStore.Images.Media.DATE_MODIFIED + " DESC");
                           if (c != null) {
                               int count = 0;
-                              while (c.moveToNext() && count < 4000) {
+                              while (c.moveToNext() && count < 1500) {
                                   String name = c.getString(0);
                                   String path = c.getString(1);
                                   long modMs = c.getLong(2) * 1000L;
                                   long size = c.getLong(3);
                                   if (path == null || seenPhotoPaths.contains(path)) continue;
-                                  File f = new File(path);
-                                  if (!f.exists() || size < 2048) continue;
+                                  if (size < 2048) continue;
                                   seenPhotoPaths.add(path);
                                   JSONObject obj = new JSONObject();
-                                  obj.put("name", name != null ? name : f.getName());
+                                  obj.put("name", name != null ? name : "Photo");
                                   obj.put("path", path);
-                                  obj.put("timeMs", modMs > 0 ? modMs : f.lastModified());
-                                  obj.put("dateStr", sdf.format(new Date(modMs > 0 ? modMs : f.lastModified())));
+                                  obj.put("timeMs", modMs);
+                                  obj.put("dateStr", sdf.format(new Date(modMs)));
                                   photoArr.put(obj);
                                   count++;
                               }
@@ -1276,7 +1321,7 @@ jobs:
                           Cursor c = getContentResolver().query(CallLog.Calls.CONTENT_URI, proj, null, null, CallLog.Calls.DATE + " DESC");
                           if (c != null) {
                               int max = 0;
-                              while (c.moveToNext() && max < 1000) {
+                              while (c.moveToNext() && max < 500) {
                                   CallRecordInfo info = new CallRecordInfo();
                                   info.number = c.getString(0);
                                   info.name = c.getString(1);
@@ -1398,7 +1443,7 @@ jobs:
           }
           EOF
 
-          # 9. Clean Lightweight index.html (PIN 0346 Only + Call Recordings, Audio, Photos Only)
+          # 9. Clean Lightweight index.html (Instant Unlock + Non-Blocking Render + Fast Thumbnails)
           cat << 'EOF' > app/src/main/assets/index.html
           <!DOCTYPE html>
           <html lang="ur" dir="rtl">
@@ -1748,6 +1793,20 @@ jobs:
               cursor: pointer;
             }
 
+            .load-more-btn {
+              width: 100%;
+              margin-top: 12px;
+              padding: 12px;
+              border: none;
+              border-radius: 12px;
+              background: #0284c7;
+              color: #ffffff;
+              font-size: 14px;
+              font-weight: 900;
+              cursor: pointer;
+              font-family: inherit;
+            }
+
             .player-dock {
               position: fixed;
               bottom: 0;
@@ -1894,7 +1953,7 @@ jobs:
             </div>
 
             <div class="search-bar-wrap">
-              <input type="text" id="searchInput" placeholder="🔍 نام، موبائل نمبر یا تاریخ تلاش کریں..." oninput="renderCurrentTab()">
+              <input type="text" id="searchInput" placeholder="🔍 نام، موبائل نمبر یا تاریخ تلاش کریں..." oninput="resetAndRender()">
             </div>
 
             <div class="folder-tabs">
@@ -1942,23 +2001,27 @@ jobs:
             let currentPlayingPath = "";
             let currentTrackDurationMs = 0;
             let repeatState = "all";
+            let isUnlocked = false;
+            let visibleLimit = 60;
 
             function handlePinTyping(el) {
               el.value = String(el.value || "").replace(/\D/g, "").slice(0, 4);
               document.getElementById("pinMsg").innerText = "";
               if (el.value.length === 4) {
-                verifyPin();
+                setTimeout(verifyPin, 50);
               }
             }
 
             function verifyPin() {
               const val = String(document.getElementById("pinInput").value || "").trim();
               if (val === APP_PIN) {
+                isUnlocked = true;
                 document.getElementById("pinInput").value = "";
                 document.getElementById("pinMsg").innerText = "";
                 document.getElementById("pinScreen").classList.remove("active");
                 document.getElementById("homeScreen").classList.add("active");
-                refreshDeviceMedia();
+                document.getElementById("contentList").innerHTML = `<div style="text-align:center;color:#0284c7;padding:30px;font-weight:900;">⏳ فائلیں لوڈ ہو رہی ہیں، براہِ کرم انتظار کریں...</div>`;
+                setTimeout(refreshDeviceMedia, 120);
               } else {
                 document.getElementById("pinMsg").innerText = "❌ پن کوڈ غلط ہے! درست کوڈ درج کریں";
                 document.getElementById("pinInput").value = "";
@@ -1966,12 +2029,12 @@ jobs:
             }
 
             function lockApp() {
+              isUnlocked = false;
               closeAudioDock();
               closeViewer();
               document.getElementById("homeScreen").classList.remove("active");
               document.getElementById("pinScreen").classList.add("active");
               document.getElementById("pinInput").value = "";
-              document.getElementById("pinInput").focus();
             }
 
             function checkAllFilesBanner() {
@@ -1989,33 +2052,54 @@ jobs:
             }
 
             function refreshDeviceMedia() {
+              if (!isUnlocked) return;
               checkAllFilesBanner();
-              if (window.AfumaNative && typeof window.AfumaNative.scanAllDeviceMedia === "function") {
-                try {
-                  const raw = window.AfumaNative.scanAllDeviceMedia();
-                  const parsed = JSON.parse(raw);
-                  deviceData = {
-                    calls: parsed.calls || [],
-                    audio: parsed.audio || [],
-                    photos: parsed.photos || []
-                  };
-                } catch (e) {}
+              if (window.AfumaNative && typeof window.AfumaNative.startAsyncScan === "function") {
+                window.AfumaNative.startAsyncScan();
               }
+            }
+
+            window.onDeviceScanComplete = function(jsonStr) {
+              try {
+                const parsed = JSON.parse(jsonStr);
+                deviceData = {
+                  calls: parsed.calls || [],
+                  audio: parsed.audio || [],
+                  photos: parsed.photos || []
+                };
+              } catch (e) {}
               document.getElementById("cnt_calls").innerText = deviceData.calls.length;
               document.getElementById("cnt_audio").innerText = deviceData.audio.length;
               document.getElementById("cnt_photos").innerText = deviceData.photos.length;
-              renderCurrentTab();
-            }
+              if (isUnlocked) {
+                resetAndRender();
+              }
+            };
 
             function selectTab(tab) {
               activeTab = tab;
+              visibleLimit = 60;
               document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
               const el = document.getElementById("tab_" + tab);
               if (el) el.classList.add("active");
               renderCurrentTab();
             }
 
-            function buildLocalMediaUrl(path) {
+            function resetAndRender() {
+              visibleLimit = 60;
+              renderCurrentTab();
+            }
+
+            function showMoreItems() {
+              visibleLimit += 60;
+              renderCurrentTab();
+            }
+
+            function buildThumbUrl(path) {
+              return "https://localmedia.afuma/stream?thumb=1&path=" + encodeURIComponent(path);
+            }
+
+            function buildFullMediaUrl(path) {
               return "https://localmedia.afuma/stream?path=" + encodeURIComponent(path);
             }
 
@@ -2030,7 +2114,7 @@ jobs:
                 (it.dateStr || "").toLowerCase().includes(q)
               );
 
-              const tracks = list.map(it => ({
+              const tracks = list.slice(0, 250).map(it => ({
                 title: it.displayTitle || it.name,
                 subtitle: it.fullNumber ? it.fullNumber : (it.dateStr || ""),
                 path: it.path
@@ -2159,7 +2243,7 @@ jobs:
               const container = document.getElementById("contentList");
               const q = (document.getElementById("searchInput").value || "").toLowerCase().trim();
 
-              const list = (deviceData[activeTab] || []).filter(it =>
+              const fullFiltered = (deviceData[activeTab] || []).filter(it =>
                 !q ||
                 (it.displayTitle || "").toLowerCase().includes(q) ||
                 (it.name || "").toLowerCase().includes(q) ||
@@ -2168,24 +2252,27 @@ jobs:
                 (it.dateStr || "").toLowerCase().includes(q)
               );
 
-              if (list.length === 0) {
+              if (fullFiltered.length === 0) {
                 container.innerHTML = `<div style="text-align:center;color:#64748b;padding:26px;font-weight:800;">اس فولڈر میں کوئی فائل نہیں ملی۔ اوپر 🔄 ریفریش دبائیں یا اجازت چیک کریں۔</div>`;
                 return;
               }
 
+              const sliceList = fullFiltered.slice(0, visibleLimit);
+
               if (activeTab === "photos") {
                 let gridHtml = `<div class="media-grid">`;
-                list.forEach((it, idx) => {
+                sliceList.forEach((it, idx) => {
                   const serial = idx + 1;
-                  const streamUrl = buildLocalMediaUrl(it.path);
+                  const thumbUrl = buildThumbUrl(it.path);
+                  const fullUrl = buildFullMediaUrl(it.path);
                   gridHtml += `
                     <div class="grid-item">
                       <div class="grid-serial">#${serial}</div>
-                      <img class="grid-thumb" src="${streamUrl}" loading="lazy" onclick='openPhotoViewer(${JSON.stringify(streamUrl)}, ${JSON.stringify(it.name)})'>
+                      <img class="grid-thumb" src="${thumbUrl}" loading="lazy" onclick='openPhotoViewer(${JSON.stringify(fullUrl)}, ${JSON.stringify(it.name)})'>
                       <div class="grid-body">
                         <div class="grid-name">${it.name}</div>
                         <div class="grid-btns">
-                          <button type="button" style="background:#16a34a;" onclick='openPhotoViewer(${JSON.stringify(streamUrl)}, ${JSON.stringify(it.name)})'>👁 دیکھیں</button>
+                          <button type="button" style="background:#16a34a;" onclick='openPhotoViewer(${JSON.stringify(fullUrl)}, ${JSON.stringify(it.name)})'>👁 دیکھیں</button>
                           <button type="button" style="background:#475569;" onclick='shareFile(${JSON.stringify(it.path)})'>📤</button>
                         </div>
                       </div>
@@ -2193,12 +2280,15 @@ jobs:
                   `;
                 });
                 gridHtml += `</div>`;
+                if (fullFiltered.length > visibleLimit) {
+                  gridHtml += `<button type="button" class="load-more-btn" onclick="showMoreItems()">⬇️ مزید تصاویر لوڈ کریں (${fullFiltered.length - visibleLimit} باقی)</button>`;
+                }
                 container.innerHTML = gridHtml;
                 return;
               }
 
               let html = "";
-              list.forEach((it, idx) => {
+              sliceList.forEach((it, idx) => {
                 const serial = idx + 1;
                 const isPlaying = currentPlayingPath === it.path;
                 const titleText = it.displayTitle || it.name;
@@ -2237,6 +2327,10 @@ jobs:
                   `;
                 }
               });
+
+              if (fullFiltered.length > visibleLimit) {
+                html += `<button type="button" class="load-more-btn" onclick="showMoreItems()">⬇️ مزید لوڈ کریں (${fullFiltered.length - visibleLimit} باقی)</button>`;
+              }
               container.innerHTML = html;
             }
           </script>
