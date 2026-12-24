@@ -78,7 +78,7 @@ jobs:
               round_img.save(f"app/src/main/res/{folder}/ic_launcher_round.png", "PNG")
           PYEOF
 
-      - name: Generate Afuma Photo Project with Exact Playback & Safe Delete
+      - name: Generate Afuma Photo Project with Batch 20 Select & Delete
         run: |
           PKG="com.afuma.photo"
           PKG_PATH="app/src/main/java/com/afuma/photo"
@@ -132,8 +132,8 @@ jobs:
                   applicationId "com.afuma.photo"
                   minSdk 24
                   targetSdk 34
-                  versionCode 6
-                  versionName "2.2"
+                  versionCode 7
+                  versionName "2.3"
               }
 
               buildTypes {
@@ -713,7 +713,7 @@ jobs:
           }
           EOF
 
-          # 8. MainActivity.java (Exact Path Playback + Safe File Deletion + MediaStore Cleanup)
+          # 8. MainActivity.java (With Single & Batch Delete Support)
           cat << 'EOF' > "$PKG_PATH/MainActivity.java"
           package com.afuma.photo;
 
@@ -946,6 +946,45 @@ jobs:
                   }
               }
 
+              private boolean performSingleFileDelete(String filePath) {
+                  try {
+                      if (filePath == null || filePath.isEmpty()) return false;
+                      File f = new File(filePath);
+                      boolean deleted = false;
+                      if (f.exists()) {
+                          deleted = f.delete();
+                      }
+                      if (!deleted) {
+                          int rowsAudio = getContentResolver().delete(
+                              MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                              MediaStore.Audio.Media.DATA + "=?",
+                              new String[]{ filePath }
+                          );
+                          int rowsImg = getContentResolver().delete(
+                              MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                              MediaStore.Images.Media.DATA + "=?",
+                              new String[]{ filePath }
+                          );
+                          deleted = (rowsAudio > 0 || rowsImg > 0 || !f.exists());
+                      } else {
+                          getContentResolver().delete(
+                              MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                              MediaStore.Audio.Media.DATA + "=?",
+                              new String[]{ filePath }
+                          );
+                          getContentResolver().delete(
+                              MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                              MediaStore.Images.Media.DATA + "=?",
+                              new String[]{ filePath }
+                          );
+                          MediaScannerConnection.scanFile(MainActivity.this, new String[]{ filePath }, null, null);
+                      }
+                      return deleted;
+                  } catch (Exception e) {
+                      return false;
+                  }
+              }
+
               public class AfumaNativeBridge {
 
                   @JavascriptInterface
@@ -960,42 +999,31 @@ jobs:
 
                   @JavascriptInterface
                   public boolean deleteLocalFile(String filePath) {
-                      try {
-                          if (filePath == null || filePath.isEmpty()) return false;
-                          File f = new File(filePath);
-                          boolean deleted = false;
-                          if (f.exists()) {
-                              deleted = f.delete();
-                          }
-                          if (!deleted) {
-                              int rowsAudio = getContentResolver().delete(
-                                  MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                                  MediaStore.Audio.Media.DATA + "=?",
-                                  new String[]{ filePath }
-                              );
-                              int rowsImg = getContentResolver().delete(
-                                  MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                                  MediaStore.Images.Media.DATA + "=?",
-                                  new String[]{ filePath }
-                              );
-                              deleted = (rowsAudio > 0 || rowsImg > 0 || !f.exists());
-                          } else {
-                              getContentResolver().delete(
-                                  MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                                  MediaStore.Audio.Media.DATA + "=?",
-                                  new String[]{ filePath }
-                              );
-                              getContentResolver().delete(
-                                  MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                                  MediaStore.Images.Media.DATA + "=?",
-                                  new String[]{ filePath }
-                              );
-                              MediaScannerConnection.scanFile(MainActivity.this, new String[]{ filePath }, null, null);
-                          }
-                          return deleted;
-                      } catch (Exception e) {
-                          return false;
-                      }
+                      return performSingleFileDelete(filePath);
+                  }
+
+                  @JavascriptInterface
+                  public void deleteBatchFiles(String pathsJson) {
+                      bgExecutor.execute(() -> {
+                          JSONArray deletedArr = new JSONArray();
+                          try {
+                              JSONArray inputArr = new JSONArray(pathsJson);
+                              for (int i = 0; i < inputArr.length(); i++) {
+                                  String p = inputArr.optString(i, "");
+                                  if (!p.isEmpty() && performSingleFileDelete(p)) {
+                                      deletedArr.put(p);
+                                  }
+                              }
+                          } catch (Exception ignored) {}
+
+                          final String resJson = deletedArr.toString();
+                          runOnUiThread(() -> {
+                              if (webView != null) {
+                                  String js = "if(window.onBatchDeleteDone) window.onBatchDeleteDone(" + JSONObject.quote(resJson) + ");";
+                                  webView.evaluateJavascript(js, null);
+                              }
+                          });
+                      });
                   }
 
                   @JavascriptInterface
@@ -1497,7 +1525,7 @@ jobs:
           }
           EOF
 
-          # 9. Clean Lightweight index.html (Exact File Playback + Delete Confirmation Dialog)
+          # 9. Clean Lightweight index.html (With Select 20-by-20 & Batch Delete Confirmation)
           cat << 'EOF' > app/src/main/assets/index.html
           <!DOCTYPE html>
           <html lang="ur" dir="rtl">
@@ -1688,7 +1716,7 @@ jobs:
               display: grid;
               grid-template-columns: repeat(3, 1fr);
               gap: 7px;
-              padding: 6px 10px 10px 10px;
+              padding: 6px 10px 6px 10px;
             }
             .tab-btn {
               background: #f1f5f9;
@@ -1723,33 +1751,92 @@ jobs:
               color: #003566;
             }
 
+            /* Batch Select & Delete Toolbar */
+            .batch-bar {
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              gap: 6px;
+              padding: 6px 10px 8px 10px;
+              flex-wrap: wrap;
+            }
+            .btn-sel20 {
+              flex: 1;
+              min-width: 135px;
+              background: #0f766e;
+              color: #ffffff;
+              border: none;
+              border-radius: 10px;
+              padding: 9px 10px;
+              font-size: 12.5px;
+              font-weight: 900;
+              cursor: pointer;
+              font-family: inherit;
+            }
+            .btn-clear-sel {
+              background: #64748b;
+              color: #ffffff;
+              border: none;
+              border-radius: 10px;
+              padding: 9px 10px;
+              font-size: 12px;
+              font-weight: 900;
+              cursor: pointer;
+              font-family: inherit;
+            }
+            .btn-del-selected {
+              flex: 1;
+              min-width: 140px;
+              background: #dc2626;
+              color: #ffffff;
+              border: none;
+              border-radius: 10px;
+              padding: 9px 10px;
+              font-size: 12.5px;
+              font-weight: 900;
+              cursor: pointer;
+              font-family: inherit;
+            }
+
             .content-list { padding: 4px 10px 175px 10px; }
             .media-card {
               background: #ffffff;
               border: 1.5px solid #cbd5e1;
               border-right: 4px solid #0284c7;
               border-radius: 13px;
-              padding: 10px;
+              padding: 9px 8px;
               margin-bottom: 8px;
               display: flex;
               justify-content: space-between;
               align-items: center;
-              gap: 7px;
+              gap: 6px;
             }
             .media-card.playing {
               border-color: #16a34a;
               border-right: 5px solid #16a34a;
               background: #f0fdf4;
             }
+            .media-card.selected-row {
+              background: #fef2f2;
+              border-color: #dc2626;
+              border-right: 5px solid #dc2626;
+            }
+            .row-chk {
+              width: 21px;
+              height: 21px;
+              accent-color: #dc2626;
+              cursor: pointer;
+              flex-shrink: 0;
+            }
             .serial-badge {
-              min-width: 28px;
-              height: 28px;
+              min-width: 27px;
+              height: 27px;
               padding: 0 5px;
               border-radius: 8px;
               background: #e0f2fe;
               border: 1.5px solid #0284c7;
               color: #003566;
-              font-size: 11.5px;
+              font-size: 11px;
               font-weight: 900;
               display: flex;
               align-items: center;
@@ -1758,7 +1845,7 @@ jobs:
             }
             .m-info { min-width: 0; flex: 1; }
             .m-title {
-              font-size: 14px;
+              font-size: 13.5px;
               font-weight: 900;
               color: #0f172a;
               white-space: nowrap;
@@ -1766,7 +1853,7 @@ jobs:
               text-overflow: ellipsis;
             }
             .m-sub-num {
-              font-size: 12px;
+              font-size: 11.5px;
               font-weight: 800;
               color: #0284c7;
               direction: ltr;
@@ -1779,12 +1866,12 @@ jobs:
               font-weight: 700;
               margin-top: 2px;
             }
-            .m-btns { display: flex; gap: 5px; flex-shrink: 0; }
+            .m-btns { display: flex; gap: 4px; flex-shrink: 0; }
             .icon-act {
               border: none;
-              border-radius: 9px;
-              padding: 8px 10px;
-              font-size: 13px;
+              border-radius: 8px;
+              padding: 7px 9px;
+              font-size: 12.5px;
               font-weight: 900;
               color: #fff;
               cursor: pointer;
@@ -1806,6 +1893,20 @@ jobs:
               display: flex;
               flex-direction: column;
               position: relative;
+            }
+            .grid-item.selected-row {
+              border: 2.5px solid #dc2626;
+              background: #fef2f2;
+            }
+            .grid-chk {
+              position: absolute;
+              top: 6px;
+              left: 6px;
+              width: 23px;
+              height: 23px;
+              accent-color: #dc2626;
+              z-index: 3;
+              cursor: pointer;
             }
             .grid-serial {
               position: absolute;
@@ -2094,6 +2195,12 @@ jobs:
               <button type="button" class="tab-btn" id="tab_photos" onclick="selectTab('photos')">📸 تصاویر <span class="tab-count" id="cnt_photos">0</span></button>
             </div>
 
+            <div class="batch-bar">
+              <button type="button" class="btn-sel20" id="btnSelectNext20" onclick="selectNext20()">☑️ 20 سلیکٹ کریں</button>
+              <button type="button" class="btn-clear-sel" id="btnClearSel" style="display:none;" onclick="clearSelection()">✖ ختم</button>
+              <button type="button" class="btn-del-selected" id="btnDeleteSelected" style="display:none;" onclick="askDeleteSelected()">🗑️ ڈیلیٹ کریں (0)</button>
+            </div>
+
             <div class="content-list" id="contentList"></div>
           </div>
 
@@ -2129,12 +2236,12 @@ jobs:
           <div class="confirm-overlay" id="deleteConfirmModal">
             <div class="confirm-box">
               <div class="confirm-icon">🗑️</div>
-              <div class="confirm-title">فائل ڈیلیٹ کریں؟</div>
-              <div class="confirm-text">کیا آپ واقعی اس فائل کو ہمیشہ کے لیے ڈیلیٹ کرنا چاہتے ہیں؟</div>
+              <div class="confirm-title" id="confirmModalTitle">فائل ڈیلیٹ کریں؟</div>
+              <div class="confirm-text" id="confirmModalText">کیا آپ واقعی اس فائل کو ہمیشہ کے لیے ڈیلیٹ کرنا چاہتے ہیں؟</div>
               <div class="confirm-filename" id="deleteTargetName">---</div>
               <div class="confirm-btns">
                 <button type="button" class="btn-confirm-cancel" onclick="cancelDelete()">Cancel (کینسل)</button>
-                <button type="button" class="btn-confirm-ok" onclick="confirmDeleteNow()">OK (ڈیلیٹ کریں)</button>
+                <button type="button" class="btn-confirm-ok" id="btnConfirmOk" onclick="confirmDeleteNow()">OK (ڈیلیٹ کریں)</button>
               </div>
             </div>
           </div>
@@ -2148,7 +2255,9 @@ jobs:
             let repeatState = "all";
             let isUnlocked = false;
             let visibleLimit = 60;
-            let pendingDeletePath = "";
+
+            let selectedPaths = new Set();
+            let pendingDeletePaths = [];
 
             function handlePinTyping(el) {
               el.value = String(el.value || "").replace(/\D/g, "").slice(0, 4);
@@ -2176,6 +2285,7 @@ jobs:
 
             function lockApp() {
               isUnlocked = false;
+              clearSelection();
               closeAudioDock();
               closeViewer();
               cancelDelete();
@@ -2230,6 +2340,8 @@ jobs:
             function selectTab(tab) {
               activeTab = tab;
               visibleLimit = 60;
+              selectedPaths.clear();
+              updateSelectionToolbar();
               document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
               const el = document.getElementById("tab_" + tab);
               if (el) el.classList.add("active");
@@ -2238,11 +2350,71 @@ jobs:
 
             function resetAndRender() {
               visibleLimit = 60;
+              selectedPaths.clear();
+              updateSelectionToolbar();
               renderCurrentTab();
             }
 
             function showMoreItems() {
               visibleLimit += 60;
+              renderCurrentTab();
+            }
+
+            function updateSelectionToolbar() {
+              const count = selectedPaths.size;
+              const btnSel20 = document.getElementById("btnSelectNext20");
+              const btnClear = document.getElementById("btnClearSel");
+              const btnDel = document.getElementById("btnDeleteSelected");
+
+              if (count > 0) {
+                btnSel20.innerText = `☑️ مزید 20 سلیکٹ (${count})`;
+                btnClear.style.display = "inline-block";
+                btnDel.style.display = "inline-block";
+                btnDel.innerText = `🗑️ ڈیلیٹ کریں (${count})`;
+              } else {
+                btnSel20.innerText = "☑️ 20 سلیکٹ کریں";
+                btnClear.style.display = "none";
+                btnDel.style.display = "none";
+              }
+            }
+
+            function selectNext20() {
+              const fullFiltered = getFilteredList(activeTab);
+              if (fullFiltered.length === 0) return;
+
+              let added = 0;
+              let highestSelectedIdx = -1;
+
+              for (let i = 0; i < fullFiltered.length; i++) {
+                if (!selectedPaths.has(fullFiltered[i].path)) {
+                  selectedPaths.add(fullFiltered[i].path);
+                  added++;
+                  highestSelectedIdx = i;
+                  if (added >= 20) break;
+                }
+              }
+
+              if (highestSelectedIdx >= visibleLimit) {
+                visibleLimit = highestSelectedIdx + 20;
+              }
+
+              updateSelectionToolbar();
+              renderCurrentTab();
+            }
+
+            function clearSelection() {
+              selectedPaths.clear();
+              updateSelectionToolbar();
+              renderCurrentTab();
+            }
+
+            function toggleItemSelection(path, isChecked) {
+              if (isChecked) {
+                selectedPaths.add(path);
+              } else {
+                selectedPaths.delete(path);
+              }
+              updateSelectionToolbar();
               renderCurrentTab();
             }
 
@@ -2293,41 +2465,91 @@ jobs:
             }
 
             function askDeleteFile(filePath, displayTitle) {
-              pendingDeletePath = filePath;
+              pendingDeletePaths = [filePath];
+              document.getElementById("confirmModalTitle").innerText = "فائل ڈیلیٹ کریں؟";
+              document.getElementById("confirmModalText").innerText = "کیا آپ واقعی اس فائل کو ہمیشہ کے لیے ڈیلیٹ کرنا چاہتے ہیں؟";
               document.getElementById("deleteTargetName").innerText = displayTitle || filePath;
+              document.getElementById("btnConfirmOk").innerText = "OK (ڈیلیٹ کریں)";
+              document.getElementById("btnConfirmOk").disabled = false;
+              document.getElementById("deleteConfirmModal").classList.add("open");
+            }
+
+            function askDeleteSelected() {
+              const arr = Array.from(selectedPaths);
+              if (arr.length === 0) return;
+              pendingDeletePaths = arr;
+              document.getElementById("confirmModalTitle").innerText = `${arr.length} فائلیں ڈیلیٹ کریں؟`;
+              document.getElementById("confirmModalText").innerText = `کیا آپ واقعی منتخب کردہ ${arr.length} فائلوں کو ہمیشہ کے لیے ڈیلیٹ کرنا چاہتے ہیں؟`;
+              document.getElementById("deleteTargetName").innerText = `کل منتخب فائلیں: ${arr.length}`;
+              document.getElementById("btnConfirmOk").innerText = `OK (${arr.length} ڈیلیٹ کریں)`;
+              document.getElementById("btnConfirmOk").disabled = false;
               document.getElementById("deleteConfirmModal").classList.add("open");
             }
 
             function cancelDelete() {
-              pendingDeletePath = "";
+              pendingDeletePaths = [];
               document.getElementById("deleteConfirmModal").classList.remove("open");
             }
 
             function confirmDeleteNow() {
-              const target = pendingDeletePath;
-              document.getElementById("deleteConfirmModal").classList.remove("open");
-              pendingDeletePath = "";
-              if (!target) return;
+              const targets = pendingDeletePaths.slice();
+              pendingDeletePaths = [];
+              if (targets.length === 0) {
+                document.getElementById("deleteConfirmModal").classList.remove("open");
+                return;
+              }
 
-              if (currentPlayingPath === target) {
+              if (currentPlayingPath && targets.includes(currentPlayingPath)) {
                 closeAudioDock();
               }
 
-              let ok = false;
-              if (window.AfumaNative && typeof window.AfumaNative.deleteLocalFile === "function") {
-                ok = window.AfumaNative.deleteLocalFile(target);
-              }
-
-              if (ok) {
-                deviceData.calls = deviceData.calls.filter(it => it.path !== target);
-                deviceData.audio = deviceData.audio.filter(it => it.path !== target);
-                deviceData.photos = deviceData.photos.filter(it => it.path !== target);
-                updateTabCounters();
-                renderCurrentTab();
+              if (targets.length === 1) {
+                document.getElementById("deleteConfirmModal").classList.remove("open");
+                const target = targets[0];
+                let ok = false;
+                if (window.AfumaNative && typeof window.AfumaNative.deleteLocalFile === "function") {
+                  ok = window.AfumaNative.deleteLocalFile(target);
+                }
+                if (ok) {
+                  removePathsFromData([target]);
+                } else {
+                  alert("فائل ڈیلیٹ نہیں ہو سکی! اوپر All Files اجازت دیں اور دوبارہ کوشش کریں۔");
+                  checkAllFilesBanner();
+                }
               } else {
-                alert("فائل ڈیلیٹ نہیں ہو سکی! اوپر All Files اجازت دیں اور دوبارہ کوشش کریں۔");
+                const okBtn = document.getElementById("btnConfirmOk");
+                okBtn.innerText = "⏳ ڈیلیٹ ہو رہا ہے...";
+                okBtn.disabled = true;
+                if (window.AfumaNative && typeof window.AfumaNative.deleteBatchFiles === "function") {
+                  window.AfumaNative.deleteBatchFiles(JSON.stringify(targets));
+                }
+              }
+            }
+
+            window.onBatchDeleteDone = function(deletedJsonStr) {
+              document.getElementById("deleteConfirmModal").classList.remove("open");
+              let deletedList = [];
+              try {
+                deletedList = JSON.parse(deletedJsonStr) || [];
+              } catch (e) {}
+
+              if (deletedList.length > 0) {
+                removePathsFromData(deletedList);
+              } else {
+                alert("فائلیں ڈیلیٹ نہیں ہو سکیں! اوپر All Files اجازت دیں اور دوبارہ کوشش کریں۔");
                 checkAllFilesBanner();
               }
+            };
+
+            function removePathsFromData(pathsArr) {
+              const delSet = new Set(pathsArr);
+              deviceData.calls = deviceData.calls.filter(it => !delSet.has(it.path));
+              deviceData.audio = deviceData.audio.filter(it => !delSet.has(it.path));
+              deviceData.photos = deviceData.photos.filter(it => !delSet.has(it.path));
+              pathsArr.forEach(p => selectedPaths.delete(p));
+              updateTabCounters();
+              updateSelectionToolbar();
+              renderCurrentTab();
             }
 
             function nativeTogglePlay() {
@@ -2453,10 +2675,12 @@ jobs:
                 let gridHtml = `<div class="media-grid">`;
                 sliceList.forEach((it, idx) => {
                   const serial = idx + 1;
+                  const isSel = selectedPaths.has(it.path);
                   const thumbUrl = buildThumbUrl(it.path);
                   const fullUrl = buildFullMediaUrl(it.path);
                   gridHtml += `
-                    <div class="grid-item">
+                    <div class="grid-item ${isSel ? "selected-row" : ""}">
+                      <input type="checkbox" class="grid-chk" ${isSel ? "checked" : ""} onchange='toggleItemSelection(${JSON.stringify(it.path)}, this.checked)'>
                       <div class="grid-serial">#${serial}</div>
                       <img class="grid-thumb" src="${thumbUrl}" loading="lazy" onclick='openPhotoViewer(${JSON.stringify(fullUrl)}, ${JSON.stringify(it.name)})'>
                       <div class="grid-body">
@@ -2482,6 +2706,7 @@ jobs:
               sliceList.forEach((it, idx) => {
                 const serial = idx + 1;
                 const isPlaying = currentPlayingPath === it.path;
+                const isSel = selectedPaths.has(it.path);
                 const titleText = it.displayTitle || it.name;
                 const showSubPhone = (it.contactName && it.fullNumber)
                   ? `<div class="m-sub-num">📱 ${it.fullNumber}</div>`
@@ -2489,7 +2714,8 @@ jobs:
 
                 if (activeTab === "calls") {
                   html += `
-                    <div class="media-card ${isPlaying ? "playing" : ""}">
+                    <div class="media-card ${isPlaying ? "playing" : ""} ${isSel ? "selected-row" : ""}">
+                      <input type="checkbox" class="row-chk" ${isSel ? "checked" : ""} onchange='toggleItemSelection(${JSON.stringify(it.path)}, this.checked)'>
                       <div class="serial-badge">${serial}</div>
                       <div class="m-info">
                         <div class="m-title">📞 ${titleText}</div>
@@ -2505,7 +2731,8 @@ jobs:
                   `;
                 } else {
                   html += `
-                    <div class="media-card ${isPlaying ? "playing" : ""}">
+                    <div class="media-card ${isPlaying ? "playing" : ""} ${isSel ? "selected-row" : ""}">
+                      <input type="checkbox" class="row-chk" ${isSel ? "checked" : ""} onchange='toggleItemSelection(${JSON.stringify(it.path)}, this.checked)'>
                       <div class="serial-badge">${serial}</div>
                       <div class="m-info">
                         <div class="m-title">🎵 ${titleText}</div>
