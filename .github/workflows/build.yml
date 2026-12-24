@@ -26,6 +26,8 @@ jobs:
 
       - name: Download Afuma Logo & Generate Android Launcher Icons
         run: |
+          python3 -m pip install --quiet pillow || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
+
           mkdir -p app/src/main/assets \
                    app/src/main/res/drawable \
                    app/src/main/res/mipmap-mdpi \
@@ -41,21 +43,22 @@ jobs:
           import os
 
           raw_path = "/tmp/afuma_logo_raw.jpg"
-          if os.path.exists(raw_path) and os.path.getsize(raw_path) > 500:
-              img = Image.open(raw_path).convert("RGBA")
-              w, h = img.size
-              m = min(w, h)
-              left = (w - m) // 2
-              top = (h - m) // 2
-              img = img.crop((left, top, left + m, top + m))
-          else:
+          try:
+              if os.path.exists(raw_path) and os.path.getsize(raw_path) > 500:
+                  img = Image.open(raw_path).convert("RGBA")
+                  w, h = img.size
+                  m = min(w, h)
+                  left = (w - m) // 2
+                  top = (h - m) // 2
+                  img = img.crop((left, top, left + m, top + m))
+              else:
+                  img = Image.new("RGBA", (512, 512), (2, 132, 199, 255))
+          except Exception:
               img = Image.new("RGBA", (512, 512), (2, 132, 199, 255))
 
-          # Save high-res logo inside assets & drawable
           img.resize((512, 512), Image.LANCZOS).save("app/src/main/assets/afuma_logo.png", "PNG")
           img.resize((512, 512), Image.LANCZOS).save("app/src/main/res/drawable/afuma_logo.png", "PNG")
 
-          # Generate standard & round mipmap launcher icons
           sizes = {
               "mipmap-mdpi": 48,
               "mipmap-hdpi": 72,
@@ -67,7 +70,6 @@ jobs:
               resized = img.resize((sz, sz), Image.LANCZOS)
               resized.save(f"app/src/main/res/{folder}/ic_launcher.png", "PNG")
 
-              # Circular icon for ic_launcher_round
               mask = Image.new("L", (sz, sz), 0)
               draw = ImageDraw.Draw(mask)
               draw.ellipse((0, 0, sz, sz), fill=255)
@@ -155,7 +157,7 @@ jobs:
           }
           EOF
 
-          # 5. AndroidManifest.xml (Custom Afuma App Icon + Background Service + Bluetooth)
+          # 5. AndroidManifest.xml
           cat << 'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -1570,7 +1572,7 @@ jobs:
           }
           EOF
 
-          # 9. Built-in index.html UI (Afuma Logo + RTDB + Firestore + Local Fallback)
+          # 9. Built-in index.html UI
           cat << 'EOF' > app/src/main/assets/index.html
           <!DOCTYPE html>
           <html lang="ur" dir="rtl">
@@ -2341,16 +2343,13 @@ jobs:
               };
 
               try {
-                // Save locally first so registration never fails on permission rules
                 saveLocalUserRecord(phone, userPayload);
 
-                // Try Firestore
                 try {
                   const ref = db.collection("afumaPhotoUsers").doc(phone);
                   await ref.set(userPayload, { merge: true });
                 } catch (fsErr) {}
 
-                // Try Realtime Database
                 try {
                   await rtdb.ref("afumaPhotoUsers/" + phone).set(userPayload);
                 } catch (rtErr) {}
@@ -2397,13 +2396,11 @@ jobs:
               try {
                 let d = null;
 
-                // 1. Check Firestore
                 try {
                   const snap = await db.collection("afumaPhotoUsers").doc(phone).get();
                   if (snap.exists) d = snap.data();
                 } catch (fsErr) {}
 
-                // 2. Fallback to Realtime Database
                 if (!d) {
                   try {
                     const rSnap = await rtdb.ref("afumaPhotoUsers/" + phone).once("value");
@@ -2411,7 +2408,6 @@ jobs:
                   } catch (rtErr) {}
                 }
 
-                // 3. Fallback to Device Local Vault
                 if (!d) {
                   const localMap = getLocalUsersMap();
                   if (localMap[phone]) d = localMap[phone];
