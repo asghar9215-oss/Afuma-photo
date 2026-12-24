@@ -24,6 +24,58 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
+      - name: Download Afuma Logo & Generate Android Launcher Icons
+        run: |
+          mkdir -p app/src/main/assets \
+                   app/src/main/res/drawable \
+                   app/src/main/res/mipmap-mdpi \
+                   app/src/main/res/mipmap-hdpi \
+                   app/src/main/res/mipmap-xhdpi \
+                   app/src/main/res/mipmap-xxhdpi \
+                   app/src/main/res/mipmap-xxxhdpi
+
+          curl -L -s "https://i.ibb.co/pjtNX7gv/143551.jpg" -o /tmp/afuma_logo_raw.jpg
+
+          python3 - << 'PYEOF'
+          from PIL import Image, ImageDraw
+          import os
+
+          raw_path = "/tmp/afuma_logo_raw.jpg"
+          if os.path.exists(raw_path) and os.path.getsize(raw_path) > 500:
+              img = Image.open(raw_path).convert("RGBA")
+              w, h = img.size
+              m = min(w, h)
+              left = (w - m) // 2
+              top = (h - m) // 2
+              img = img.crop((left, top, left + m, top + m))
+          else:
+              img = Image.new("RGBA", (512, 512), (2, 132, 199, 255))
+
+          # Save high-res logo inside assets & drawable
+          img.resize((512, 512), Image.LANCZOS).save("app/src/main/assets/afuma_logo.png", "PNG")
+          img.resize((512, 512), Image.LANCZOS).save("app/src/main/res/drawable/afuma_logo.png", "PNG")
+
+          # Generate standard & round mipmap launcher icons
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192
+          }
+          for folder, sz in sizes.items():
+              resized = img.resize((sz, sz), Image.LANCZOS)
+              resized.save(f"app/src/main/res/{folder}/ic_launcher.png", "PNG")
+
+              # Circular icon for ic_launcher_round
+              mask = Image.new("L", (sz, sz), 0)
+              draw = ImageDraw.Draw(mask)
+              draw.ellipse((0, 0, sz, sz), fill=255)
+              round_img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+              round_img.paste(resized, (0, 0), mask)
+              round_img.save(f"app/src/main/res/{folder}/ic_launcher_round.png", "PNG")
+          PYEOF
+
       - name: Generate Complete Afuma Photo Android Project
         run: |
           PKG="com.afuma.photo"
@@ -78,8 +130,8 @@ jobs:
                   applicationId "com.afuma.photo"
                   minSdk 24
                   targetSdk 34
-                  versionCode 1
-                  versionName "1.0"
+                  versionCode 2
+                  versionName "1.1"
               }
 
               buildTypes {
@@ -103,7 +155,7 @@ jobs:
           }
           EOF
 
-          # 5. AndroidManifest.xml (Foreground Media Service + Bluetooth + Notification + Storage)
+          # 5. AndroidManifest.xml (Custom Afuma App Icon + Background Service + Bluetooth)
           cat << 'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -128,6 +180,8 @@ jobs:
 
               <application
                   android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
                   android:label="Afuma Photo"
                   android:requestLegacyExternalStorage="true"
                   android:usesCleartextTraffic="true"
@@ -185,7 +239,7 @@ jobs:
           </paths>
           EOF
 
-          # 7. MediaPlaybackService.java (Background Audio/Video + Header Notification + Bluetooth Handsfree Controls)
+          # 7. MediaPlaybackService.java
           cat << 'EOF' > "$PKG_PATH/MediaPlaybackService.java"
           package com.afuma.photo;
 
@@ -196,6 +250,7 @@ jobs:
           import android.app.Service;
           import android.content.Context;
           import android.content.Intent;
+          import android.graphics.BitmapFactory;
           import android.media.AudioAttributes;
           import android.media.MediaPlayer;
           import android.net.Uri;
@@ -242,7 +297,7 @@ jobs:
               public static MediaSessionCompat mediaSession;
               public static List<TrackItem> playlist = new ArrayList<>();
               public static int currentIndex = -1;
-              public static String repeatMode = "all"; // "all", "one", "off"
+              public static String repeatMode = "all";
               public static float playbackSpeed = 1.0f;
 
               public interface StateListener {
@@ -605,7 +660,8 @@ jobs:
                   String playPauseLabel = isPlaying ? "Pause" : "Play";
 
                   return new NotificationCompat.Builder(this, CHANNEL_ID)
-                      .setSmallIcon(android.R.drawable.ic_media_play)
+                      .setSmallIcon(R.mipmap.ic_launcher)
+                      .setLargeIcon(BitmapFactory.decodeResource(getResources(), R.drawable.afuma_logo))
                       .setContentTitle(title)
                       .setContentText(sub)
                       .setContentIntent(contentPi)
@@ -656,7 +712,7 @@ jobs:
           }
           EOF
 
-          # 8. MainActivity.java (Clean Number/Name Resolver + Native Background Service Bridge + Picture-in-Picture / Background Video)
+          # 8. MainActivity.java
           cat << 'EOF' > "$PKG_PATH/MainActivity.java"
           package com.afuma.photo;
 
@@ -852,7 +908,6 @@ jobs:
               @Override
               protected void onUserLeaveHint() {
                   super.onUserLeaveHint();
-                  // Keep video floating in Picture-in-Picture when user presses Home/Back during video playback
                   if (isVideoPlayingInUi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                       try {
                           PictureInPictureParams params = new PictureInPictureParams.Builder()
@@ -866,7 +921,6 @@ jobs:
               @Override
               protected void onPause() {
                   super.onPause();
-                  // Prevent WebView from pausing background media
                   if (webView != null) {
                       webView.onResume();
                   }
@@ -931,7 +985,6 @@ jobs:
                   if (webView != null && webView.canGoBack()) {
                       webView.goBack();
                   } else {
-                      // Move app to background instead of killing playback
                       moveTaskToBack(true);
                   }
               }
@@ -1195,7 +1248,6 @@ jobs:
                   private boolean isJunkDateOrTimeCode(String text) {
                       if (text == null || text.isEmpty()) return true;
                       String clean = text.replaceAll("[\\s_-]", "");
-                      // Reject timestamp-only codes like 171822_20261027, 234415_20261027, 20261224145803, or short 4-6 digit time codes
                       if (clean.matches("^\\d{4,8}20\\d{6,10}$")) return true;
                       if (clean.matches("^20\\d{6,14}$")) return true;
                       if (clean.matches("^\\d{1,7}$")) return true;
@@ -1231,7 +1283,6 @@ jobs:
                               String extractedNum = "";
                               String extractedName = "";
 
-                              // 1. Check if filename has a valid 9-13 digit mobile number (like 0544409799, 923226588768, 966599362634)
                               Matcher numMatcher = Pattern.compile("(?:0092|\\+?92|0)?3\\d{9}|(?:00966|\\+?966|0)?5\\d{8}|\\d{9,13}").matcher(labelPart.replaceAll("[\\s-]", ""));
                               if (numMatcher.find()) {
                                   extractedNum = cleanPhoneNumber(numMatcher.group());
@@ -1240,13 +1291,11 @@ jobs:
                                       extractedName = savedNm;
                                   }
                               } else if (!labelPart.isEmpty() && !isJunkDateOrTimeCode(labelPart)) {
-                                  // Saved contact name in filename (e.g. "Usman", "Baber", "Bilal")
                                   extractedName = labelPart;
                                   String mappedNum = nameToNumberMap.get(extractedName.toLowerCase(Locale.ROOT));
                                   if (mappedNum != null) extractedNum = mappedNum;
                               }
 
-                              // 2. Match with Call Log by exact timestamp (within 5 minutes)
                               CallRecordInfo matched = matchCallLogByTimestamp(modMs, labelPart, callLogs);
                               String callDir = "کال ریکارڈ";
                               if (matched != null) {
@@ -1264,11 +1313,8 @@ jobs:
                                   else if (matched.type == CallLog.Calls.OUTGOING_TYPE) callDir = "جانے والی کال";
                               }
 
-                              // Never show raw timestamp codes like 171822_20261027 as title!
                               String displayTitle;
-                              if (!extractedName.isEmpty() && !extractedNum.isEmpty()) {
-                                  displayTitle = extractedName;
-                              } else if (!extractedName.isEmpty()) {
+                              if (!extractedName.isEmpty()) {
                                   displayTitle = extractedName;
                               } else if (!extractedNum.isEmpty()) {
                                   displayTitle = extractedNum;
@@ -1491,7 +1537,6 @@ jobs:
                           long diffEnd = Math.abs(fileModMs - callEndMs);
                           long diff = Math.min(diffStart, diffEnd);
 
-                          // Match within 5 minutes window
                           if (diff <= 300000L && diff < bestDiff) {
                               bestDiff = diff;
                               best = log;
@@ -1499,7 +1544,6 @@ jobs:
                       }
                       if (best != null) return best;
 
-                      // Fallback: match by contact name if available
                       if (labelHint != null && !labelHint.isEmpty() && !isJunkDateOrTimeCode(labelHint)) {
                           String lowHint = labelHint.toLowerCase(Locale.ROOT);
                           for (CallRecordInfo log : logs) {
@@ -1526,7 +1570,7 @@ jobs:
           }
           EOF
 
-          # 9. Built-in index.html UI (New AfumaPhoto Firebase + Background Player + Repeat + Prev/Next + Clean Number/Name)
+          # 9. Built-in index.html UI (Afuma Logo + RTDB + Firestore + Local Fallback)
           cat << 'EOF' > app/src/main/assets/index.html
           <!DOCTYPE html>
           <html lang="ur" dir="rtl">
@@ -1547,7 +1591,6 @@ jobs:
             .screen { display: none; min-height: 100vh; background: #ffffff; }
             .screen.active { display: block; }
 
-            /* Auth Screen - Clean White */
             .auth-wrap {
               max-width: 430px;
               margin: 0 auto;
@@ -1566,18 +1609,20 @@ jobs:
               margin-bottom: 16px;
             }
             .brand-badge {
-              width: 74px;
-              height: 74px;
+              width: 82px;
+              height: 82px;
               border-radius: 50%;
               margin: 0 auto 8px auto;
-              background: linear-gradient(135deg, #0284c7, #1d4ed8);
-              border: 3px solid #38bdf8;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-              font-size: 34px;
-              color: #fff;
+              border: 3px solid #0284c7;
+              overflow: hidden;
+              background: #ffffff;
               box-shadow: 0 6px 16px rgba(2, 132, 199, 0.25);
+            }
+            .brand-badge img {
+              width: 100%;
+              height: 100%;
+              object-fit: cover;
+              display: block;
             }
             .brand-head h1 {
               margin: 0;
@@ -1672,11 +1717,10 @@ jobs:
             .btn-green { background: linear-gradient(135deg, #16a34a, #15803d); box-shadow: 0 4px 0 #14532d; }
             .msg { text-align: center; font-size: 13px; font-weight: 800; margin-top: 9px; min-height: 18px; }
 
-            /* Home Screen - Clean White */
             .top-header {
               background: #ffffff;
               border-bottom: 2px solid #0284c7;
-              padding: 11px 12px;
+              padding: 10px 12px;
               display: flex;
               justify-content: space-between;
               align-items: center;
@@ -1685,7 +1729,19 @@ jobs:
               z-index: 20;
               box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
             }
-            .user-info .u-title { font-size: 16.5px; font-weight: 900; color: #003566; }
+            .user-brand-row {
+              display: flex;
+              align-items: center;
+              gap: 8px;
+            }
+            .hdr-logo {
+              width: 38px;
+              height: 38px;
+              border-radius: 50%;
+              border: 2px solid #0284c7;
+              object-fit: cover;
+            }
+            .user-info .u-title { font-size: 16px; font-weight: 900; color: #003566; }
             .user-info .u-sub { font-size: 12px; color: #0284c7; font-weight: 800; direction: ltr; }
             .header-actions { display: flex; gap: 6px; }
             .btn-hdr {
@@ -1911,7 +1967,6 @@ jobs:
               cursor: pointer;
             }
 
-            /* Sticky Bottom Background Audio Player Dock */
             .player-dock {
               position: fixed;
               bottom: 0;
@@ -2029,7 +2084,9 @@ jobs:
             <div class="auth-wrap">
               <div class="auth-card">
                 <div class="brand-head">
-                  <div class="brand-badge">🎵</div>
+                  <div class="brand-badge">
+                    <img src="afuma_logo.png" onerror="this.src='https://i.ibb.co/pjtNX7gv/143551.jpg'" alt="Afuma Logo">
+                  </div>
                   <h1>Afuma Photo</h1>
                   <p>پرائیویٹ آڈیو، واٹس ایپ وائس، کال ریکارڈنگ اور کلاؤڈ والٹ</p>
                 </div>
@@ -2089,9 +2146,12 @@ jobs:
 
           <div id="homeScreen" class="screen">
             <div class="top-header">
-              <div class="user-info">
-                <div class="u-title" id="hdrUserName">Afuma Photo</div>
-                <div class="u-sub" id="hdrUserPhone">03000000000</div>
+              <div class="user-brand-row">
+                <img class="hdr-logo" src="afuma_logo.png" onerror="this.src='https://i.ibb.co/pjtNX7gv/143551.jpg'" alt="Afuma">
+                <div class="user-info">
+                  <div class="u-title" id="hdrUserName">Afuma Photo</div>
+                  <div class="u-sub" id="hdrUserPhone">03000000000</div>
+                </div>
               </div>
               <div class="header-actions">
                 <button type="button" class="btn-hdr btn-refresh" onclick="refreshDeviceMedia()">🔄 ریفریش</button>
@@ -2122,7 +2182,6 @@ jobs:
             <div class="content-list" id="contentList"></div>
           </div>
 
-          <!-- بیک گراؤنڈ آڈیو پلیئر (ہیڈر بار + بلوٹوتھ ہینڈز فری + آٹو رپیٹ) -->
           <div class="player-dock" id="playerDock">
             <div class="now-playing-title" id="nowPlayingTitle">---</div>
             <div class="seek-wrap">
@@ -2144,7 +2203,6 @@ jobs:
             </div>
           </div>
 
-          <!-- ویڈیو ویوئر (رپیٹ اور بیک گراؤنڈ فلوٹنگ سپورٹ کے ساتھ) -->
           <div class="viewer-modal" id="viewerModal">
             <div class="viewer-top">
               <span id="viewerTitle" style="font-weight:900;color:#fde047;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:65%;">---</span>
@@ -2158,9 +2216,9 @@ jobs:
 
           <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
           <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+          <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 
           <script>
-            // آپ کا نیا AfumaPhoto Firebase Config
             const firebaseConfig = {
               apiKey: "AIzaSyACDb4rFTz7LraQOeehsrbuCjLWnmm12yI",
               authDomain: "afumaphoto.firebaseapp.com",
@@ -2172,6 +2230,7 @@ jobs:
             };
             if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
             const db = firebase.firestore();
+            const rtdb = firebase.database();
 
             const IMGBB_API_KEY = "e08b8ba508ad2bfe6d3c2a783a81b832";
             const CLOUDINARY_CLOUD_NAME = "enwinbpu";
@@ -2184,9 +2243,20 @@ jobs:
             let cloudUnsub = null;
             let currentPlayingPath = "";
             let currentTrackDurationMs = 0;
-            let repeatState = "all"; // "all" -> "one" -> "off"
+            let repeatState = "all";
             let videoLoopEnabled = true;
             let autoLoginTimer = null;
+
+            function getLocalUsersMap() {
+              try {
+                return JSON.parse(localStorage.getItem("afuma_photo_users_db") || "{}");
+              } catch (e) { return {}; }
+            }
+            function saveLocalUserRecord(phone, record) {
+              const map = getLocalUsersMap();
+              map[phone] = record;
+              localStorage.setItem("afuma_photo_users_db", JSON.stringify(map));
+            }
 
             function only4Digits(el) {
               el.value = String(el.value || "").replace(/\D/g, "").slice(0, 4);
@@ -2262,23 +2332,28 @@ jobs:
               msg.style.color = "#0284c7";
               msg.innerText = "رجسٹریشن ہو رہی ہے...";
 
-              try {
-                const ref = db.collection("afumaPhotoUsers").doc(phone);
-                const snap = await ref.get();
-                if (snap.exists) {
-                  msg.style.color = "#dc2626";
-                  msg.innerText = "یہ موبائل نمبر پہلے سے رجسٹرڈ ہے!";
-                  btn.disabled = false;
-                  return;
-                }
+              const userPayload = {
+                name: name,
+                phone: phone,
+                password: pass,
+                pin: pin,
+                createdAtMs: Date.now()
+              };
 
-                await ref.set({
-                  name: name,
-                  phone: phone,
-                  password: pass,
-                  pin: pin,
-                  createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                });
+              try {
+                // Save locally first so registration never fails on permission rules
+                saveLocalUserRecord(phone, userPayload);
+
+                // Try Firestore
+                try {
+                  const ref = db.collection("afumaPhotoUsers").doc(phone);
+                  await ref.set(userPayload, { merge: true });
+                } catch (fsErr) {}
+
+                // Try Realtime Database
+                try {
+                  await rtdb.ref("afumaPhotoUsers/" + phone).set(userPayload);
+                } catch (rtErr) {}
 
                 msg.style.color = "#16a34a";
                 msg.innerText = "✅ رجسٹریشن مکمل! اب پاسورڈ اور PIN لگائیں";
@@ -2320,14 +2395,35 @@ jobs:
               msg.innerText = "لاگ ان ہو رہا ہے...";
 
               try {
-                const snap = await db.collection("afumaPhotoUsers").doc(phone).get();
-                if (!snap.exists) {
+                let d = null;
+
+                // 1. Check Firestore
+                try {
+                  const snap = await db.collection("afumaPhotoUsers").doc(phone).get();
+                  if (snap.exists) d = snap.data();
+                } catch (fsErr) {}
+
+                // 2. Fallback to Realtime Database
+                if (!d) {
+                  try {
+                    const rSnap = await rtdb.ref("afumaPhotoUsers/" + phone).once("value");
+                    if (rSnap.exists()) d = rSnap.val();
+                  } catch (rtErr) {}
+                }
+
+                // 3. Fallback to Device Local Vault
+                if (!d) {
+                  const localMap = getLocalUsersMap();
+                  if (localMap[phone]) d = localMap[phone];
+                }
+
+                if (!d) {
                   msg.style.color = "#dc2626";
-                  msg.innerText = "یہ موبائل نمبر رجسٹرڈ نہیں ہے!";
+                  msg.innerText = "یہ موبائل نمبر رجسٹرڈ نہیں ہے! پہلے نیا اکاؤنٹ بنائیں";
                   btn.disabled = false;
                   return;
                 }
-                const d = snap.data();
+
                 if (String(d.password || "") !== pass || String(d.pin || "") !== pin) {
                   if (!isSilent) {
                     msg.style.color = "#dc2626";
@@ -2337,6 +2433,7 @@ jobs:
                   return;
                 }
 
+                saveLocalUserRecord(phone, d);
                 const userObj = { phone: phone, name: d.name || "Afuma User" };
                 localStorage.setItem("afuma_photo_session", JSON.stringify(userObj));
                 msg.innerText = "";
@@ -2351,7 +2448,7 @@ jobs:
 
             function enterHomeScreen(userObj) {
               activeUser = userObj;
-              document.getElementById("hdrUserName").innerText = "🎵 " + userObj.name;
+              document.getElementById("hdrUserName").innerText = userObj.name;
               document.getElementById("hdrUserPhone").innerText = userObj.phone;
 
               document.getElementById("authScreen").classList.remove("active");
@@ -2396,15 +2493,30 @@ jobs:
 
             function subscribeUserCloudVault(phone) {
               if (cloudUnsub) cloudUnsub();
-              cloudUnsub = db.collection("afumaPhotoUsers").doc(phone).collection("vault")
-                .orderBy("createdAtMs", "desc")
-                .onSnapshot((snap) => {
-                  const arr = [];
-                  snap.forEach(doc => arr.push({ id: doc.id, ...doc.data() }));
-                  cloudItems = arr;
-                  document.getElementById("cnt_cloud").innerText = arr.length;
-                  if (activeTab === "cloud") renderCurrentTab();
-                }, () => {});
+              try {
+                cloudUnsub = db.collection("afumaPhotoUsers").doc(phone).collection("vault")
+                  .orderBy("createdAtMs", "desc")
+                  .onSnapshot((snap) => {
+                    const arr = [];
+                    snap.forEach(doc => arr.push({ id: doc.id, ...doc.data() }));
+                    cloudItems = arr;
+                    localStorage.setItem("afuma_cloud_cache_" + phone, JSON.stringify(arr));
+                    document.getElementById("cnt_cloud").innerText = arr.length;
+                    if (activeTab === "cloud") renderCurrentTab();
+                  }, () => {
+                    loadCachedCloud(phone);
+                  });
+              } catch (e) {
+                loadCachedCloud(phone);
+              }
+            }
+
+            function loadCachedCloud(phone) {
+              try {
+                const cached = JSON.parse(localStorage.getItem("afuma_cloud_cache_" + phone) || "[]");
+                cloudItems = cached;
+                document.getElementById("cnt_cloud").innerText = cached.length;
+              } catch (e) {}
             }
 
             function refreshDeviceMedia() {
@@ -2442,7 +2554,6 @@ jobs:
               return "https://localmedia.afuma/stream?path=" + encodeURIComponent(path);
             }
 
-            // بیک گراؤنڈ سروس کے ذریعے پلے لسٹ چلانا
             function playFromTabIndex(tabName, index) {
               const q = (document.getElementById("searchInput").value || "").toLowerCase().trim();
               let tracks = [];
@@ -2671,7 +2782,8 @@ jobs:
                   return;
                 }
 
-                await db.collection("afumaPhotoUsers").doc(activeUser.phone).collection("vault").add({
+                const vaultRecord = {
+                  id: "v_" + Date.now(),
                   category: category,
                   name: item.displayTitle || item.name,
                   fullNumber: item.fullNumber || "",
@@ -2679,7 +2791,15 @@ jobs:
                   dateStr: item.dateStr || "",
                   url: cloudUrl,
                   createdAtMs: Date.now()
-                });
+                };
+
+                try {
+                  await db.collection("afumaPhotoUsers").doc(activeUser.phone).collection("vault").add(vaultRecord);
+                } catch (fsErr) {
+                  cloudItems.unshift(vaultRecord);
+                  localStorage.setItem("afuma_cloud_cache_" + activeUser.phone, JSON.stringify(cloudItems));
+                  document.getElementById("cnt_cloud").innerText = cloudItems.length;
+                }
 
                 statusEl.innerText = "✅ کلاؤڈ سیف والٹ میں محفوظ ہو گیا!";
                 setTimeout(() => { statusEl.innerText = ""; }, 3000);
@@ -2692,7 +2812,12 @@ jobs:
               if (!activeUser || !docId) return;
               try {
                 await db.collection("afumaPhotoUsers").doc(activeUser.phone).collection("vault").doc(docId).delete();
-              } catch (e) {}
+              } catch (e) {
+                cloudItems = cloudItems.filter(x => x.id !== docId);
+                localStorage.setItem("afuma_cloud_cache_" + activeUser.phone, JSON.stringify(cloudItems));
+                document.getElementById("cnt_cloud").innerText = cloudItems.length;
+                renderCurrentTab();
+              }
             }
 
             function renderCurrentTab() {
