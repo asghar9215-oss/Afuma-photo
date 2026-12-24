@@ -132,8 +132,8 @@ jobs:
                   applicationId "com.afuma.photo"
                   minSdk 24
                   targetSdk 34
-                  versionCode 2
-                  versionName "1.1"
+                  versionCode 3
+                  versionName "1.2"
               }
 
               buildTypes {
@@ -157,7 +157,7 @@ jobs:
           }
           EOF
 
-          # 5. AndroidManifest.xml
+          # 5. AndroidManifest.xml (Includes SEND & SEND_MULTIPLE for Gallery Share Menu)
           cat << 'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -198,6 +198,26 @@ jobs:
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+
+                      <!-- Share Single Photo / Video / Audio to Afuma Photo -->
+                      <intent-filter>
+                          <action android:name="android.intent.action.SEND" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <data android:mimeType="image/*" />
+                          <data android:mimeType="video/*" />
+                          <data android:mimeType="audio/*" />
+                          <data android:mimeType="*/*" />
+                      </intent-filter>
+
+                      <!-- Share Multiple Photos / Videos (50, 300, 1000+) at once to Afuma Photo -->
+                      <intent-filter>
+                          <action android:name="android.intent.action.SEND_MULTIPLE" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <data android:mimeType="image/*" />
+                          <data android:mimeType="video/*" />
+                          <data android:mimeType="audio/*" />
+                          <data android:mimeType="*/*" />
                       </intent-filter>
                   </activity>
 
@@ -714,7 +734,7 @@ jobs:
           }
           EOF
 
-          # 8. MainActivity.java
+          # 8. MainActivity.java (Full Gallery Share Receiver + Unlimited Photos/Videos/Downloads Scanner + Auto Backup)
           cat << 'EOF' > "$PKG_PATH/MainActivity.java"
           package com.afuma.photo;
 
@@ -732,6 +752,7 @@ jobs:
           import android.provider.CallLog;
           import android.provider.ContactsContract;
           import android.provider.MediaStore;
+          import android.provider.OpenableColumns;
           import android.provider.Settings;
           import android.util.Base64;
           import android.util.Rational;
@@ -757,6 +778,8 @@ jobs:
 
           import java.io.File;
           import java.io.FileInputStream;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
           import java.net.URLConnection;
           import java.net.URLDecoder;
           import java.text.SimpleDateFormat;
@@ -780,6 +803,8 @@ jobs:
               private static final int PERM_REQ = 102;
               private final Handler progressHandler = new Handler(Looper.getMainLooper());
               private boolean isVideoPlayingInUi = false;
+              private String pendingSharedJson = "";
+              private boolean pageFinishedLoaded = false;
 
               private static class CallRecordInfo {
                   String number;
@@ -846,6 +871,13 @@ jobs:
 
                   webView.setWebViewClient(new WebViewClient() {
                       @Override
+                      public void onPageFinished(WebView view, String url) {
+                          super.onPageFinished(view, url);
+                          pageFinishedLoaded = true;
+                          dispatchPendingSharedItems();
+                      }
+
+                      @Override
                       public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                           Uri uri = request.getUrl();
                           if (uri != null && "https".equals(uri.getScheme()) && "localmedia.afuma".equals(uri.getHost())) {
@@ -863,7 +895,9 @@ jobs:
                                               else if (low.endsWith(".mp3")) mime = "audio/mpeg";
                                               else if (low.endsWith(".amr")) mime = "audio/amr";
                                               else if (low.endsWith(".wav")) mime = "audio/wav";
-                                              else if (low.endsWith(".mp4") || low.endsWith(".mkv")) mime = "video/mp4";
+                                              else if (low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".webm")) mime = "video/mp4";
+                                              else if (low.endsWith(".jpg") || low.endsWith(".jpeg")) mime = "image/jpeg";
+                                              else if (low.endsWith(".png")) mime = "image/png";
                                               else mime = "application/octet-stream";
                                           }
                                           FileInputStream fis = new FileInputStream(f);
@@ -892,8 +926,11 @@ jobs:
                           }
                           MainActivity.this.filePathCallback = filePathCallback;
                           try {
-                              Intent intent = fileChooserParams.createIntent();
-                              startActivityForResult(intent, FILE_CHOOSER_REQ);
+                              Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                              intent.addCategory(Intent.CATEGORY_OPENABLE);
+                              intent.setType("*/*");
+                              intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                              startActivityForResult(Intent.createChooser(intent, "Select Photos, Videos or Audio"), FILE_CHOOSER_REQ);
                           } catch (Exception e) {
                               MainActivity.this.filePathCallback = null;
                               return false;
@@ -903,8 +940,124 @@ jobs:
                   });
 
                   requestRequiredPermissions();
+                  handleIncomingShareIntent(getIntent());
                   webView.loadUrl("file:///android_asset/index.html");
                   progressHandler.postDelayed(progressTick, 600);
+              }
+
+              @Override
+              protected void onNewIntent(Intent intent) {
+                  super.onNewIntent(intent);
+                  setIntent(intent);
+                  handleIncomingShareIntent(intent);
+                  if (pageFinishedLoaded) {
+                      dispatchPendingSharedItems();
+                  }
+              }
+
+              private void handleIncomingShareIntent(Intent intent) {
+                  if (intent == null) return;
+                  String action = intent.getAction();
+                  if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) return;
+
+                  ArrayList<Uri> uris = new ArrayList<>();
+                  if (Intent.ACTION_SEND.equals(action)) {
+                      Uri single = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                      if (single != null) uris.add(single);
+                  } else {
+                      ArrayList<Uri> multi = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                      if (multi != null) uris.addAll(multi);
+                  }
+                  if (uris.isEmpty()) return;
+
+                  new Thread(() -> {
+                      try {
+                          File cacheDir = new File(getCacheDir(), "shared_incoming");
+                          if (!cacheDir.exists()) cacheDir.mkdirs();
+                          JSONArray arr = new JSONArray();
+                          SimpleDateFormat sdf = new SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.US);
+                          String nowStr = sdf.format(new Date());
+
+                          for (int i = 0; i < uris.size(); i++) {
+                              Uri u = uris.get(i);
+                              try {
+                                  String fileName = queryDisplayNameFromUri(u);
+                                  if (fileName == null || fileName.isEmpty()) {
+                                      fileName = "shared_" + System.currentTimeMillis() + "_" + i;
+                                  }
+                                  String mime = getContentResolver().getType(u);
+                                  if (mime == null) mime = "";
+                                  if (!fileName.contains(".")) {
+                                      if (mime.startsWith("video/")) fileName += ".mp4";
+                                      else if (mime.startsWith("audio/")) fileName += ".mp3";
+                                      else fileName += ".jpg";
+                                  }
+
+                                  File dest = new File(cacheDir, System.currentTimeMillis() + "_" + i + "_" + fileName.replaceAll("[^a-zA-Z0-9._-]", "_"));
+                                  InputStream is = getContentResolver().openInputStream(u);
+                                  if (is != null) {
+                                      FileOutputStream fos = new FileOutputStream(dest);
+                                      byte[] buf = new byte[16384];
+                                      int len;
+                                      while ((len = is.read(buf)) > 0) {
+                                          fos.write(buf, 0, len);
+                                      }
+                                      fos.close();
+                                      is.close();
+
+                                      String low = fileName.toLowerCase(Locale.ROOT);
+                                      String cat = "photos";
+                                      if (mime.startsWith("video/") || low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".3gp") || low.endsWith(".mov") || low.endsWith(".avi")) {
+                                          cat = "videos";
+                                      } else if (mime.startsWith("audio/") || low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".opus") || low.endsWith(".ogg") || low.endsWith(".amr") || low.endsWith(".wav")) {
+                                          cat = "music";
+                                      }
+
+                                      JSONObject o = new JSONObject();
+                                      o.put("category", cat);
+                                      o.put("name", fileName);
+                                      o.put("displayTitle", fileName);
+                                      o.put("path", dest.getAbsolutePath());
+                                      o.put("dateStr", nowStr);
+                                      o.put("timeMs", System.currentTimeMillis());
+                                      arr.put(o);
+                                  }
+                              } catch (Exception ignored) {}
+                          }
+
+                          if (arr.length() > 0) {
+                              pendingSharedJson = arr.toString();
+                              runOnUiThread(() -> {
+                                  if (pageFinishedLoaded) dispatchPendingSharedItems();
+                              });
+                          }
+                      } catch (Exception ignored) {}
+                  }).start();
+              }
+
+              private String queryDisplayNameFromUri(Uri uri) {
+                  String result = null;
+                  if ("content".equals(uri.getScheme())) {
+                      try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
+                          if (cursor != null && cursor.moveToFirst()) {
+                              int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                              if (idx >= 0) result = cursor.getString(idx);
+                          }
+                      } catch (Exception ignored) {}
+                  }
+                  if (result == null) {
+                      result = uri.getLastPathSegment();
+                  }
+                  return result;
+              }
+
+              private void dispatchPendingSharedItems() {
+                  if (pendingSharedJson != null && !pendingSharedJson.isEmpty() && webView != null) {
+                      String payload = pendingSharedJson;
+                      pendingSharedJson = "";
+                      String js = "if(window.onIncomingSharedFiles) window.onIncomingSharedFiles(" + JSONObject.quote(payload) + ");";
+                      webView.evaluateJavascript(js, null);
+                  }
               }
 
               @Override
@@ -974,8 +1127,16 @@ jobs:
                   super.onActivityResult(requestCode, resultCode, data);
                   if (requestCode == FILE_CHOOSER_REQ && filePathCallback != null) {
                       Uri[] results = null;
-                      if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                          results = new Uri[]{ data.getData() };
+                      if (resultCode == RESULT_OK && data != null) {
+                          if (data.getClipData() != null) {
+                              int count = data.getClipData().getItemCount();
+                              results = new Uri[count];
+                              for (int i = 0; i < count; i++) {
+                                  results[i] = data.getClipData().getItemAt(i).getUri();
+                              }
+                          } else if (data.getData() != null) {
+                              results = new Uri[]{ data.getData() };
+                          }
                       }
                       filePathCallback.onReceiveValue(results);
                       filePathCallback = null;
@@ -1084,7 +1245,7 @@ jobs:
                   public String readFileAsBase64(String filePath) {
                       try {
                           File f = new File(filePath);
-                          if (!f.exists() || f.length() > 28 * 1024 * 1024) return "";
+                          if (!f.exists() || f.length() > 95 * 1024 * 1024) return "";
                           byte[] bytes = new byte[(int) f.length()];
                           FileInputStream fis = new FileInputStream(f);
                           int read = 0;
@@ -1129,11 +1290,13 @@ jobs:
                           List<CallRecordInfo> callLogs = loadRecentCallLogs();
                           Map<String, String> contactsMap = loadContactsMap();
                           Map<String, String> nameToNumberMap = loadNameToNumberMap();
-                          Set<String> seenPaths = new HashSet<>();
+                          Set<String> seenAudioPaths = new HashSet<>();
+                          Set<String> seenVideoPaths = new HashSet<>();
+                          Set<String> seenPhotoPaths = new HashSet<>();
                           SimpleDateFormat sdf = new SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.US);
 
                           File extRoot = Environment.getExternalStorageDirectory();
-                          String[] directDirs = new String[]{
+                          String[] directAudioDirs = new String[]{
                               "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes",
                               "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Audio",
                               "WhatsApp/Media/WhatsApp Voice Notes",
@@ -1150,41 +1313,102 @@ jobs:
                               "Sounds",
                               "Music/Recordings",
                               "AudioRecorder",
-                              "PhoneRecord"
+                              "PhoneRecord",
+                              "Download"
                           };
 
-                          for (String rel : directDirs) {
+                          for (String rel : directAudioDirs) {
                               File dir = new File(extRoot, rel);
                               if (dir.exists() && dir.isDirectory()) {
-                                  scanFolderRecursive(dir, 0, seenPaths, whatsappArr, callArr, musicArr, callLogs, contactsMap, nameToNumberMap, sdf);
+                                  scanAudioRecursive(dir, 0, seenAudioPaths, whatsappArr, callArr, musicArr, callLogs, contactsMap, nameToNumberMap, sdf);
                               }
                           }
 
-                          scanMediaStoreAudio(seenPaths, whatsappArr, callArr, musicArr, callLogs, contactsMap, nameToNumberMap, sdf);
-                          scanMediaStoreVideos(videoArr, sdf);
-                          scanMediaStorePhotos(photoArr, sdf);
+                          String[] directVisualDirs = new String[]{
+                              "Download",
+                              "DCIM/Camera",
+                              "DCIM/Screenshots",
+                              "DCIM/ScreenRecorder",
+                              "Pictures",
+                              "Movies",
+                              "WhatsApp/Media/WhatsApp Images",
+                              "WhatsApp/Media/WhatsApp Video",
+                              "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images",
+                              "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Video"
+                          };
+                          for (String rel : directVisualDirs) {
+                              File dir = new File(extRoot, rel);
+                              if (dir.exists() && dir.isDirectory()) {
+                                  scanVisualRecursive(dir, 0, seenPhotoPaths, seenVideoPaths, photoArr, videoArr, sdf);
+                              }
+                          }
+
+                          scanMediaStoreAudio(seenAudioPaths, whatsappArr, callArr, musicArr, callLogs, contactsMap, nameToNumberMap, sdf);
+                          scanMediaStoreVideos(seenVideoPaths, videoArr, sdf);
+                          scanMediaStorePhotos(seenPhotoPaths, photoArr, sdf);
 
                           root.put("music", sortJsonArrayByTime(musicArr));
                           root.put("whatsapp", sortJsonArrayByTime(whatsappArr));
                           root.put("calls", sortJsonArrayByTime(callArr));
-                          root.put("videos", videoArr);
-                          root.put("photos", photoArr);
+                          root.put("videos", sortJsonArrayByTime(videoArr));
+                          root.put("photos", sortJsonArrayByTime(photoArr));
                       } catch (Exception e) {
                           try { root.put("error", e.getMessage()); } catch (Exception ignored) {}
                       }
                       return root.toString();
                   }
 
-                  private void scanFolderRecursive(File dir, int depth, Set<String> seenPaths,
-                                                   JSONArray whatsappArr, JSONArray callArr, JSONArray musicArr,
-                                                   List<CallRecordInfo> callLogs, Map<String, String> contactsMap,
-                                                   Map<String, String> nameToNumberMap, SimpleDateFormat sdf) {
+                  private void scanVisualRecursive(File dir, int depth, Set<String> seenPhotos, Set<String> seenVideos,
+                                                   JSONArray photoArr, JSONArray videoArr, SimpleDateFormat sdf) {
+                      if (depth > 3) return;
+                      File[] files = dir.listFiles();
+                      if (files == null) return;
+                      for (File f : files) {
+                          if (f.isDirectory()) {
+                              if (!f.getName().startsWith(".")) {
+                                  scanVisualRecursive(f, depth + 1, seenPhotos, seenVideos, photoArr, videoArr, sdf);
+                              }
+                          } else if (f.isFile() && f.length() > 2048) {
+                              String path = f.getAbsolutePath();
+                              String low = f.getName().toLowerCase(Locale.ROOT);
+                              try {
+                                  if (low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".webp")) {
+                                      if (!seenPhotos.contains(path)) {
+                                          seenPhotos.add(path);
+                                          JSONObject obj = new JSONObject();
+                                          obj.put("name", f.getName());
+                                          obj.put("path", path);
+                                          obj.put("timeMs", f.lastModified());
+                                          obj.put("dateStr", sdf.format(new Date(f.lastModified())));
+                                          photoArr.put(obj);
+                                      }
+                                  } else if (low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".3gp") || low.endsWith(".mov") || low.endsWith(".webm") || low.endsWith(".avi")) {
+                                      if (!seenVideos.contains(path)) {
+                                          seenVideos.add(path);
+                                          JSONObject obj = new JSONObject();
+                                          obj.put("name", f.getName());
+                                          obj.put("path", path);
+                                          obj.put("timeMs", f.lastModified());
+                                          obj.put("dateStr", sdf.format(new Date(f.lastModified())));
+                                          obj.put("sizeMb", String.format(Locale.US, "%.1f MB", f.length() / (1024.0 * 1024.0)));
+                                          videoArr.put(obj);
+                                      }
+                                  }
+                              } catch (Exception ignored) {}
+                          }
+                      }
+                  }
+
+                  private void scanAudioRecursive(File dir, int depth, Set<String> seenPaths,
+                                                  JSONArray whatsappArr, JSONArray callArr, JSONArray musicArr,
+                                                  List<CallRecordInfo> callLogs, Map<String, String> contactsMap,
+                                                  Map<String, String> nameToNumberMap, SimpleDateFormat sdf) {
                       if (depth > 4) return;
                       File[] files = dir.listFiles();
                       if (files == null) return;
                       for (File f : files) {
                           if (f.isDirectory()) {
-                              scanFolderRecursive(f, depth + 1, seenPaths, whatsappArr, callArr, musicArr, callLogs, contactsMap, nameToNumberMap, sdf);
+                              scanAudioRecursive(f, depth + 1, seenPaths, whatsappArr, callArr, musicArr, callLogs, contactsMap, nameToNumberMap, sdf);
                           } else if (f.isFile() && f.length() > 1024) {
                               String path = f.getAbsolutePath();
                               if (seenPaths.contains(path)) continue;
@@ -1216,7 +1440,7 @@ jobs:
                           Cursor c = getContentResolver().query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj, null, null, MediaStore.Audio.Media.DATE_MODIFIED + " DESC");
                           if (c != null) {
                               int count = 0;
-                              while (c.moveToNext() && count < 700) {
+                              while (c.moveToNext() && count < 2500) {
                                   String name = c.getString(0);
                                   String path = c.getString(1);
                                   long modSec = c.getLong(2);
@@ -1361,7 +1585,7 @@ jobs:
                       } catch (Exception ignored) {}
                   }
 
-                  private void scanMediaStoreVideos(JSONArray videoArr, SimpleDateFormat sdf) {
+                  private void scanMediaStoreVideos(Set<String> seenVideoPaths, JSONArray videoArr, SimpleDateFormat sdf) {
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                           ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED) {
                           return;
@@ -1376,19 +1600,20 @@ jobs:
                           Cursor c = getContentResolver().query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, proj, null, null, MediaStore.Video.Media.DATE_MODIFIED + " DESC");
                           if (c != null) {
                               int count = 0;
-                              while (c.moveToNext() && count < 120) {
+                              while (c.moveToNext() && count < 3000) {
                                   String name = c.getString(0);
                                   String path = c.getString(1);
                                   long modMs = c.getLong(2) * 1000L;
                                   long size = c.getLong(3);
-                                  if (path == null) continue;
+                                  if (path == null || seenVideoPaths.contains(path)) continue;
                                   File f = new File(path);
                                   if (!f.exists()) continue;
+                                  seenVideoPaths.add(path);
                                   JSONObject obj = new JSONObject();
                                   obj.put("name", name != null ? name : f.getName());
                                   obj.put("path", path);
-                                  obj.put("timeMs", modMs);
-                                  obj.put("dateStr", sdf.format(new Date(modMs)));
+                                  obj.put("timeMs", modMs > 0 ? modMs : f.lastModified());
+                                  obj.put("dateStr", sdf.format(new Date(modMs > 0 ? modMs : f.lastModified())));
                                   obj.put("sizeMb", String.format(Locale.US, "%.1f MB", size / (1024.0 * 1024.0)));
                                   videoArr.put(obj);
                                   count++;
@@ -1398,7 +1623,7 @@ jobs:
                       } catch (Exception ignored) {}
                   }
 
-                  private void scanMediaStorePhotos(JSONArray photoArr, SimpleDateFormat sdf) {
+                  private void scanMediaStorePhotos(Set<String> seenPhotoPaths, JSONArray photoArr, SimpleDateFormat sdf) {
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                           ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
                           return;
@@ -1413,19 +1638,20 @@ jobs:
                           Cursor c = getContentResolver().query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj, null, null, MediaStore.Images.Media.DATE_MODIFIED + " DESC");
                           if (c != null) {
                               int count = 0;
-                              while (c.moveToNext() && count < 150) {
+                              while (c.moveToNext() && count < 4000) {
                                   String name = c.getString(0);
                                   String path = c.getString(1);
                                   long modMs = c.getLong(2) * 1000L;
                                   long size = c.getLong(3);
-                                  if (path == null) continue;
+                                  if (path == null || seenPhotoPaths.contains(path)) continue;
                                   File f = new File(path);
-                                  if (!f.exists() || size < 5000) continue;
+                                  if (!f.exists() || size < 2048) continue;
+                                  seenPhotoPaths.add(path);
                                   JSONObject obj = new JSONObject();
                                   obj.put("name", name != null ? name : f.getName());
                                   obj.put("path", path);
-                                  obj.put("timeMs", modMs);
-                                  obj.put("dateStr", sdf.format(new Date(modMs)));
+                                  obj.put("timeMs", modMs > 0 ? modMs : f.lastModified());
+                                  obj.put("dateStr", sdf.format(new Date(modMs > 0 ? modMs : f.lastModified())));
                                   photoArr.put(obj);
                                   count++;
                               }
@@ -1572,7 +1798,7 @@ jobs:
           }
           EOF
 
-          # 9. Built-in index.html UI
+          # 9. Built-in index.html UI (With Multi-Select Upload, Gallery Share Queue, and Automatic Cloud Sync)
           cat << 'EOF' > app/src/main/assets/index.html
           <!DOCTYPE html>
           <html lang="ur" dir="rtl">
@@ -1745,12 +1971,12 @@ jobs:
             }
             .user-info .u-title { font-size: 16px; font-weight: 900; color: #003566; }
             .user-info .u-sub { font-size: 12px; color: #0284c7; font-weight: 800; direction: ltr; }
-            .header-actions { display: flex; gap: 6px; }
+            .header-actions { display: flex; gap: 5px; }
             .btn-hdr {
               border: none;
               border-radius: 9px;
-              padding: 7px 11px;
-              font-size: 12px;
+              padding: 7px 10px;
+              font-size: 11.5px;
               font-weight: 900;
               color: #fff;
               cursor: pointer;
@@ -1758,6 +1984,38 @@ jobs:
             }
             .btn-refresh { background: #0284c7; }
             .btn-logout { background: #dc2626; }
+
+            .auto-sync-bar {
+              background: #e0f2fe;
+              border-bottom: 1.5px solid #7dd3fc;
+              padding: 7px 10px;
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              gap: 6px;
+              flex-wrap: wrap;
+            }
+            .btn-auto-toggle {
+              border: none;
+              border-radius: 9px;
+              padding: 6px 11px;
+              font-size: 12px;
+              font-weight: 900;
+              color: #fff;
+              cursor: pointer;
+              font-family: inherit;
+            }
+            .btn-pick-upload {
+              background: #1d4ed8;
+              color: #fff;
+              border: none;
+              border-radius: 9px;
+              padding: 6px 11px;
+              font-size: 12px;
+              font-weight: 900;
+              cursor: pointer;
+              font-family: inherit;
+            }
 
             .perm-banner {
               background: #fffbeb;
@@ -1785,7 +2043,7 @@ jobs:
               cursor: pointer;
             }
 
-            .search-bar-wrap { padding: 9px 10px 4px 10px; }
+            .search-bar-wrap { padding: 8px 10px 4px 10px; }
             .search-bar-wrap input {
               width: 100%;
               padding: 10px 12px;
@@ -1807,7 +2065,7 @@ jobs:
               display: grid;
               grid-template-columns: repeat(3, 1fr);
               gap: 6px;
-              padding: 6px 10px 10px 10px;
+              padding: 6px 10px 8px 10px;
             }
             .tab-btn {
               background: #f1f5f9;
@@ -2161,8 +2419,14 @@ jobs:
               </div>
             </div>
 
+            <div class="auto-sync-bar">
+              <button type="button" id="btnAutoBackup" class="btn-auto-toggle" style="background:#16a34a;" onclick="toggleAutoBackup()">🔄 آٹو کلاؤڈ سیو: آن</button>
+              <button type="button" class="btn-pick-upload" onclick="document.getElementById('multiPickerInp').click()">➕ تصاویر / ویڈیوز ایڈ کریں</button>
+              <input type="file" id="multiPickerInp" multiple accept="image/*,video/*,audio/*" style="display:none;" onchange="handleManualMultiFiles(this.files)">
+            </div>
+
             <div id="allFilesBanner" class="perm-banner" style="display:none;">
-              <span>واٹس ایپ وائس نوٹس اور کال ریکارڈنگز کے لیے All Files اجازت دیں</span>
+              <span>تمام ڈاؤن لوڈز، واٹس ایپ اور کال ریکارڈنگز کے لیے All Files اجازت دیں</span>
               <button type="button" class="btn-grant" onclick="grantAllFiles()">اجازت دیں</button>
             </div>
 
@@ -2179,7 +2443,7 @@ jobs:
               <button type="button" class="tab-btn" id="tab_cloud" onclick="selectTab('cloud')">☁️ کلاؤڈ سیف <span class="tab-count" id="cnt_cloud">0</span></button>
             </div>
 
-            <div id="uploadStatusBar" style="text-align:center;font-size:12.5px;font-weight:900;color:#0284c7;padding:2px 10px;"></div>
+            <div id="uploadStatusBar" style="text-align:center;font-size:12.5px;font-weight:900;color:#0284c7;padding:3px 10px;"></div>
 
             <div class="content-list" id="contentList"></div>
           </div>
@@ -2248,6 +2512,24 @@ jobs:
             let repeatState = "all";
             let videoLoopEnabled = true;
             let autoLoginTimer = null;
+
+            let autoBackupEnabled = localStorage.getItem("afuma_auto_backup") !== "false";
+            let uploadQueue = [];
+            let isQueueRunning = false;
+            let pendingSharedBuffer = [];
+            let autoScanTimer = null;
+
+            function getBackedUpPathsMap(phone) {
+              try {
+                return JSON.parse(localStorage.getItem("afuma_backed_paths_" + phone) || "{}");
+              } catch (e) { return {}; }
+            }
+            function markPathBackedUp(phone, path) {
+              if (!phone || !path) return;
+              const map = getBackedUpPathsMap(phone);
+              map[path] = 1;
+              localStorage.setItem("afuma_backed_paths_" + phone, JSON.stringify(map));
+            }
 
             function getLocalUsersMap() {
               try {
@@ -2344,15 +2626,8 @@ jobs:
 
               try {
                 saveLocalUserRecord(phone, userPayload);
-
-                try {
-                  const ref = db.collection("afumaPhotoUsers").doc(phone);
-                  await ref.set(userPayload, { merge: true });
-                } catch (fsErr) {}
-
-                try {
-                  await rtdb.ref("afumaPhotoUsers/" + phone).set(userPayload);
-                } catch (rtErr) {}
+                try { await db.collection("afumaPhotoUsers").doc(phone).set(userPayload, { merge: true }); } catch (fsErr) {}
+                try { await rtdb.ref("afumaPhotoUsers/" + phone).set(userPayload); } catch (rtErr) {}
 
                 msg.style.color = "#16a34a";
                 msg.innerText = "✅ رجسٹریشن مکمل! اب پاسورڈ اور PIN لگائیں";
@@ -2395,7 +2670,6 @@ jobs:
 
               try {
                 let d = null;
-
                 try {
                   const snap = await db.collection("afumaPhotoUsers").doc(phone).get();
                   if (snap.exists) d = snap.data();
@@ -2450,16 +2724,31 @@ jobs:
               document.getElementById("authScreen").classList.remove("active");
               document.getElementById("homeScreen").classList.add("active");
 
+              updateAutoBackupButton();
               checkAllFilesBanner();
               subscribeUserCloudVault(userObj.phone);
               refreshDeviceMedia();
+
+              if (pendingSharedBuffer.length > 0) {
+                const items = pendingSharedBuffer.splice(0);
+                enqueueCloudBatch(items);
+              }
+
+              if (autoScanTimer) clearInterval(autoScanTimer);
+              autoScanTimer = setInterval(() => {
+                if (activeUser && autoBackupEnabled) {
+                  refreshDeviceMedia();
+                }
+              }, 25000);
             }
 
             function doLogout() {
               if (cloudUnsub) cloudUnsub();
+              if (autoScanTimer) clearInterval(autoScanTimer);
               closeAudioDock();
               const prevUser = activeUser;
               activeUser = null;
+              uploadQueue = [];
               localStorage.removeItem("afuma_photo_session");
 
               document.getElementById("homeScreen").classList.remove("active");
@@ -2471,6 +2760,200 @@ jobs:
               } else {
                 resetFixedLogin();
               }
+            }
+
+            function toggleAutoBackup() {
+              autoBackupEnabled = !autoBackupEnabled;
+              localStorage.setItem("afuma_auto_backup", autoBackupEnabled ? "true" : "false");
+              updateAutoBackupButton();
+              if (autoBackupEnabled) {
+                queueNewDeviceFilesForAutoBackup();
+              }
+            }
+
+            function updateAutoBackupButton() {
+              const btn = document.getElementById("btnAutoBackup");
+              if (!btn) return;
+              if (autoBackupEnabled) {
+                btn.innerText = "🔄 آٹو کلاؤڈ سیو: آن";
+                btn.style.background = "#16a34a";
+              } else {
+                btn.innerText = "⏸ آٹو کلاؤڈ سیو: بند";
+                btn.style.background = "#64748b";
+              }
+            }
+
+            window.onIncomingSharedFiles = function(jsonStr) {
+              try {
+                const arr = JSON.parse(jsonStr);
+                if (!Array.isArray(arr) || arr.length === 0) return;
+                if (!activeUser) {
+                  pendingSharedBuffer.push(...arr);
+                  document.getElementById("loginMsg").style.color = "#0284c7";
+                  document.getElementById("loginMsg").innerText = `📥 ${arr.length} فائلیں موصول ہو گئیں! لاگ ان ہوتے ہی کلاؤڈ پر محفوظ ہو جائیں گی`;
+                  return;
+                }
+                selectTab("cloud");
+                enqueueCloudBatch(arr);
+              } catch (e) {}
+            };
+
+            function handleManualMultiFiles(fileList) {
+              if (!fileList || fileList.length === 0 || !activeUser) return;
+              const arr = [];
+              const nowStr = new Date().toLocaleString("en-GB");
+              for (let i = 0; i < fileList.length; i++) {
+                const f = fileList[i];
+                let cat = "photos";
+                if (f.type.startsWith("video/")) cat = "videos";
+                else if (f.type.startsWith("audio/")) cat = "music";
+                arr.push({
+                  category: cat,
+                  name: f.name,
+                  displayTitle: f.name,
+                  dateStr: nowStr,
+                  browserFile: f
+                });
+              }
+              selectTab("cloud");
+              enqueueCloudBatch(arr);
+            }
+
+            function enqueueCloudBatch(items) {
+              for (const it of items) {
+                uploadQueue.push(it);
+              }
+              processUploadQueue();
+            }
+
+            function queueNewDeviceFilesForAutoBackup() {
+              if (!activeUser || !autoBackupEnabled) return;
+              const backed = getBackedUpPathsMap(activeUser.phone);
+              const installFloor = Number(localStorage.getItem("afuma_install_floor_" + activeUser.phone) || 0);
+              if (!installFloor) {
+                localStorage.setItem("afuma_install_floor_" + activeUser.phone, String(Date.now() - 3600000));
+                return;
+              }
+
+              const categories = ["photos", "videos", "whatsapp", "calls", "music"];
+              let added = 0;
+              for (const cat of categories) {
+                const list = deviceData[cat] || [];
+                for (const item of list) {
+                  if (item.timeMs && item.timeMs >= installFloor && !backed[item.path]) {
+                    markPathBackedUp(activeUser.phone, item.path);
+                    uploadQueue.push({
+                      category: cat,
+                      name: item.name,
+                      displayTitle: item.displayTitle || item.name,
+                      fullNumber: item.fullNumber || "",
+                      contactName: item.contactName || "",
+                      dateStr: item.dateStr || "",
+                      path: item.path
+                    });
+                    added++;
+                  }
+                }
+              }
+              if (added > 0) processUploadQueue();
+            }
+
+            async function processUploadQueue() {
+              if (isQueueRunning || uploadQueue.length === 0 || !activeUser) return;
+              isQueueRunning = true;
+              const statusEl = document.getElementById("uploadStatusBar");
+
+              while (uploadQueue.length > 0 && activeUser) {
+                const task = uploadQueue.shift();
+                const remaining = uploadQueue.length + 1;
+                statusEl.innerText = `⏳ کلاؤڈ اپلوڈ جاری ہے (${remaining} باقی): ${task.displayTitle || task.name}`;
+
+                try {
+                  let cloudUrl = "";
+                  if (task.browserFile) {
+                    cloudUrl = await uploadBrowserFileToCloud(task.category, task.browserFile);
+                  } else if (task.path && window.AfumaNative && typeof window.AfumaNative.readFileAsBase64 === "function") {
+                    const b64 = window.AfumaNative.readFileAsBase64(task.path);
+                    if (b64) {
+                      cloudUrl = await uploadBase64ToCloud(task.category, task.name, b64);
+                    }
+                  }
+
+                  if (cloudUrl) {
+                    const vaultRecord = {
+                      id: "v_" + Date.now() + "_" + Math.floor(Math.random() * 999),
+                      category: task.category || "photos",
+                      name: task.displayTitle || task.name,
+                      fullNumber: task.fullNumber || "",
+                      contactName: task.contactName || "",
+                      dateStr: task.dateStr || new Date().toLocaleString("en-GB"),
+                      url: cloudUrl,
+                      createdAtMs: Date.now()
+                    };
+
+                    if (task.path) markPathBackedUp(activeUser.phone, task.path);
+
+                    try {
+                      await db.collection("afumaPhotoUsers").doc(activeUser.phone).collection("vault").add(vaultRecord);
+                    } catch (fsErr) {
+                      cloudItems.unshift(vaultRecord);
+                      localStorage.setItem("afuma_cloud_cache_" + activeUser.phone, JSON.stringify(cloudItems));
+                      document.getElementById("cnt_cloud").innerText = cloudItems.length;
+                      if (activeTab === "cloud") renderCurrentTab();
+                    }
+                  }
+                } catch (err) {}
+              }
+
+              isQueueRunning = false;
+              statusEl.innerText = "✅ تمام منتخب فائلیں کلاؤڈ والٹ میں محفوظ ہو گئیں!";
+              setTimeout(() => { statusEl.innerText = ""; }, 4000);
+            }
+
+            async function uploadBrowserFileToCloud(category, file) {
+              if (category === "photos") {
+                const fd = new FormData();
+                fd.append("key", IMGBB_API_KEY);
+                fd.append("image", file);
+                const resp = await fetch("https://api.imgbb.com/1/upload", { method: "POST", body: fd });
+                const res = await resp.json();
+                if (res && res.success && res.data && res.data.url) return res.data.url;
+              }
+              const fd = new FormData();
+              fd.append("file", file, file.name);
+              fd.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
+              const resp = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/auto/upload`, {
+                method: "POST",
+                body: fd
+              });
+              const res = await resp.json();
+              return (res && res.secure_url) ? res.secure_url : "";
+            }
+
+            async function uploadBase64ToCloud(category, fileName, b64) {
+              if (category === "photos") {
+                const params = new URLSearchParams();
+                params.append("key", IMGBB_API_KEY);
+                params.append("image", b64);
+                const resp = await fetch("https://api.imgbb.com/1/upload", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                  body: params.toString()
+                });
+                const res = await resp.json();
+                if (res && res.success && res.data && res.data.url) return res.data.url;
+              }
+              const mime = category === "videos" ? "video/mp4" : (category === "photos" ? "image/jpeg" : "audio/mpeg");
+              const blob = base64ToBlob(b64, mime);
+              const fd = new FormData();
+              fd.append("file", blob, fileName);
+              fd.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
+              const resp = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/auto/upload`, {
+                method: "POST",
+                body: fd
+              });
+              const res = await resp.json();
+              return (res && res.secure_url) ? res.secure_url : "";
             }
 
             function checkAllFilesBanner() {
@@ -2536,6 +3019,7 @@ jobs:
               document.getElementById("cnt_photos").innerText = deviceData.photos.length;
               document.getElementById("cnt_videos").innerText = deviceData.videos.length;
               renderCurrentTab();
+              queueNewDeviceFilesForAutoBackup();
             }
 
             function selectTab(tab) {
@@ -2727,81 +3211,17 @@ jobs:
               return new Blob([new Uint8Array(byteNumbers)], { type: mimeType });
             }
 
-            async function saveItemToCloud(category, item) {
+            function saveItemToCloud(category, item) {
               if (!activeUser) return;
-              const statusEl = document.getElementById("uploadStatusBar");
-              statusEl.innerText = "⏳ کلاؤڈ پر محفوظ ہو رہا ہے، انتظار کریں...";
-
-              try {
-                if (!window.AfumaNative || typeof window.AfumaNative.readFileAsBase64 !== "function") {
-                  statusEl.innerText = "❌ صرف موبائل ایپ سے کلاؤڈ اپلوڈ ممکن ہے";
-                  return;
-                }
-                const b64 = window.AfumaNative.readFileAsBase64(item.path);
-                if (!b64) {
-                  statusEl.innerText = "❌ فائل پڑھنے میں ناکامی یا سائز 28MB سے زیادہ ہے";
-                  return;
-                }
-
-                let cloudUrl = "";
-                if (category === "photos") {
-                  const params = new URLSearchParams();
-                  params.append("key", IMGBB_API_KEY);
-                  params.append("image", b64);
-                  const resp = await fetch("https://api.imgbb.com/1/upload", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-                    body: params.toString()
-                  });
-                  const res = await resp.json();
-                  if (res && res.success && res.data && res.data.url) {
-                    cloudUrl = res.data.url;
-                  }
-                } else {
-                  const mime = category === "videos" ? "video/mp4" : "audio/mpeg";
-                  const blob = base64ToBlob(b64, mime);
-                  const fd = new FormData();
-                  fd.append("file", blob, item.name);
-                  fd.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
-                  const resp = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/auto/upload`, {
-                    method: "POST",
-                    body: fd
-                  });
-                  const res = await resp.json();
-                  if (res && res.secure_url) {
-                    cloudUrl = res.secure_url;
-                  }
-                }
-
-                if (!cloudUrl) {
-                  statusEl.innerText = "❌ کلاؤڈ اپلوڈ ناکام رہا، انٹرنیٹ چیک کریں";
-                  return;
-                }
-
-                const vaultRecord = {
-                  id: "v_" + Date.now(),
-                  category: category,
-                  name: item.displayTitle || item.name,
-                  fullNumber: item.fullNumber || "",
-                  contactName: item.contactName || "",
-                  dateStr: item.dateStr || "",
-                  url: cloudUrl,
-                  createdAtMs: Date.now()
-                };
-
-                try {
-                  await db.collection("afumaPhotoUsers").doc(activeUser.phone).collection("vault").add(vaultRecord);
-                } catch (fsErr) {
-                  cloudItems.unshift(vaultRecord);
-                  localStorage.setItem("afuma_cloud_cache_" + activeUser.phone, JSON.stringify(cloudItems));
-                  document.getElementById("cnt_cloud").innerText = cloudItems.length;
-                }
-
-                statusEl.innerText = "✅ کلاؤڈ سیف والٹ میں محفوظ ہو گیا!";
-                setTimeout(() => { statusEl.innerText = ""; }, 3000);
-              } catch (e) {
-                statusEl.innerText = "❌ خرابی: " + e.message;
-              }
+              enqueueCloudBatch([{
+                category: category,
+                name: item.name,
+                displayTitle: item.displayTitle || item.name,
+                fullNumber: item.fullNumber || "",
+                contactName: item.contactName || "",
+                dateStr: item.dateStr || "",
+                path: item.path
+              }]);
             }
 
             async function deleteCloudItem(docId) {
@@ -2828,7 +3248,7 @@ jobs:
                   (it.contactName || "").toLowerCase().includes(q)
                 );
                 if (filtered.length === 0) {
-                  container.innerHTML = `<div style="text-align:center;color:#64748b;padding:24px;font-weight:800;">کلاؤڈ والٹ میں ابھی کوئی فائل محفوظ نہیں ہے۔ کسی بھی فائل پر ☁️ بٹن دبا کر محفوظ کریں۔</div>`;
+                  container.innerHTML = `<div style="text-align:center;color:#64748b;padding:24px;font-weight:800;">کلاؤڈ والٹ میں ابھی کوئی فائل محفوظ نہیں ہے۔ گیلری سے Share کر کے Afuma Photo منتخب کریں یا ➕ بٹن دبائیں۔</div>`;
                   return;
                 }
                 let html = "";
