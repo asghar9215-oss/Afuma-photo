@@ -78,7 +78,7 @@ jobs:
               round_img.save(f"app/src/main/res/{folder}/ic_launcher_round.png", "PNG")
           PYEOF
 
-      - name: Generate Complete Afuma Photo Android Project
+      - name: Generate Clean Lightweight Afuma Photo Project
         run: |
           PKG="com.afuma.photo"
           PKG_PATH="app/src/main/java/com/afuma/photo"
@@ -132,8 +132,8 @@ jobs:
                   applicationId "com.afuma.photo"
                   minSdk 24
                   targetSdk 34
-                  versionCode 3
-                  versionName "1.2"
+                  versionCode 4
+                  versionName "2.0"
               }
 
               buildTypes {
@@ -152,24 +152,20 @@ jobs:
           dependencies {
               implementation 'androidx.appcompat:appcompat:1.6.1'
               implementation 'com.google.android.material:material:1.11.0'
-              implementation 'androidx.webkit:webkit:1.10.0'
               implementation 'androidx.media:media:1.7.0'
           }
           EOF
 
-          # 5. AndroidManifest.xml (Includes SEND & SEND_MULTIPLE for Gallery Share Menu)
+          # 5. AndroidManifest.xml
           cat << 'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               xmlns:tools="http://schemas.android.com/tools">
 
-              <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
               <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
               <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
               <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
               <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-              <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
               <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
               <uses-permission android:name="android.permission.READ_CALL_LOG" />
               <uses-permission android:name="android.permission.READ_CONTACTS" />
@@ -177,8 +173,6 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-              <uses-permission android:name="android.permission.BLUETOOTH" />
-              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
               <application
                   android:allowBackup="true"
@@ -186,7 +180,6 @@ jobs:
                   android:roundIcon="@mipmap/ic_launcher_round"
                   android:label="Afuma Photo"
                   android:requestLegacyExternalStorage="true"
-                  android:usesCleartextTraffic="true"
                   android:theme="@style/Theme.MaterialComponents.Light.NoActionBar">
 
                   <activity
@@ -198,26 +191,6 @@ jobs:
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-
-                      <!-- Share Single Photo / Video / Audio to Afuma Photo -->
-                      <intent-filter>
-                          <action android:name="android.intent.action.SEND" />
-                          <category android:name="android.intent.category.DEFAULT" />
-                          <data android:mimeType="image/*" />
-                          <data android:mimeType="video/*" />
-                          <data android:mimeType="audio/*" />
-                          <data android:mimeType="*/*" />
-                      </intent-filter>
-
-                      <!-- Share Multiple Photos / Videos (50, 300, 1000+) at once to Afuma Photo -->
-                      <intent-filter>
-                          <action android:name="android.intent.action.SEND_MULTIPLE" />
-                          <category android:name="android.intent.category.DEFAULT" />
-                          <data android:mimeType="image/*" />
-                          <data android:mimeType="video/*" />
-                          <data android:mimeType="audio/*" />
-                          <data android:mimeType="*/*" />
                       </intent-filter>
                   </activity>
 
@@ -338,10 +311,10 @@ jobs:
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                       NotificationChannel ch = new NotificationChannel(
                           CHANNEL_ID,
-                          "Afuma Media Player",
+                          "Afuma Audio Player",
                           NotificationManager.IMPORTANCE_LOW
                       );
-                      ch.setDescription("Background Audio & Video Controls");
+                      ch.setDescription("Background Audio Controls");
                       ch.setShowBadge(false);
                       NotificationManager nm = getSystemService(NotificationManager.class);
                       if (nm != null) nm.createNotificationChannel(ch);
@@ -447,7 +420,7 @@ jobs:
                           for (int i = 0; i < arr.length(); i++) {
                               JSONObject o = arr.getJSONObject(i);
                               TrackItem t = new TrackItem();
-                              t.title = o.optString("title", "Afuma Media");
+                              t.title = o.optString("title", "Afuma Audio");
                               t.subtitle = o.optString("subtitle", "");
                               t.pathOrUrl = o.optString("path", "");
                               newList.add(t);
@@ -479,12 +452,8 @@ jobs:
                               .build()
                       );
 
-                      if (item.pathOrUrl.startsWith("http://") || item.pathOrUrl.startsWith("https://")) {
-                          mediaPlayer.setDataSource(item.pathOrUrl);
-                      } else {
-                          File f = new File(item.pathOrUrl);
-                          mediaPlayer.setDataSource(getApplicationContext(), Uri.fromFile(f));
-                      }
+                      File f = new File(item.pathOrUrl);
+                      mediaPlayer.setDataSource(getApplicationContext(), Uri.fromFile(f));
 
                       mediaPlayer.setOnPreparedListener(mp -> {
                           applySpeed();
@@ -648,11 +617,11 @@ jobs:
 
               private Notification buildNotification(boolean isPlaying) {
                   String title = "Afuma Photo";
-                  String sub = "Background Player";
+                  String sub = "Audio Player";
                   if (currentIndex >= 0 && currentIndex < playlist.size()) {
                       title = playlist.get(currentIndex).title;
                       sub = playlist.get(currentIndex).subtitle;
-                      if (sub == null || sub.isEmpty()) sub = "Afuma Photo Player";
+                      if (sub == null || sub.isEmpty()) sub = "Afuma Photo";
                   }
 
                   Intent openIntent = new Intent(this, MainActivity.class);
@@ -734,12 +703,11 @@ jobs:
           }
           EOF
 
-          # 8. MainActivity.java (Full Gallery Share Receiver + Unlimited Photos/Videos/Downloads Scanner + Auto Backup)
+          # 8. MainActivity.java (Clean Call Recordings, Audio, and Photos Only)
           cat << 'EOF' > "$PKG_PATH/MainActivity.java"
           package com.afuma.photo;
 
           import android.Manifest;
-          import android.app.PictureInPictureParams;
           import android.content.Intent;
           import android.content.pm.PackageManager;
           import android.database.Cursor;
@@ -752,14 +720,8 @@ jobs:
           import android.provider.CallLog;
           import android.provider.ContactsContract;
           import android.provider.MediaStore;
-          import android.provider.OpenableColumns;
           import android.provider.Settings;
-          import android.util.Base64;
-          import android.util.Rational;
           import android.webkit.JavascriptInterface;
-          import android.webkit.PermissionRequest;
-          import android.webkit.ValueCallback;
-          import android.webkit.WebChromeClient;
           import android.webkit.WebResourceRequest;
           import android.webkit.WebResourceResponse;
           import android.webkit.WebSettings;
@@ -778,8 +740,6 @@ jobs:
 
           import java.io.File;
           import java.io.FileInputStream;
-          import java.io.FileOutputStream;
-          import java.io.InputStream;
           import java.net.URLConnection;
           import java.net.URLDecoder;
           import java.text.SimpleDateFormat;
@@ -798,13 +758,8 @@ jobs:
           public class MainActivity extends AppCompatActivity {
 
               private WebView webView;
-              private ValueCallback<Uri[]> filePathCallback;
-              private static final int FILE_CHOOSER_REQ = 101;
               private static final int PERM_REQ = 102;
               private final Handler progressHandler = new Handler(Looper.getMainLooper());
-              private boolean isVideoPlayingInUi = false;
-              private String pendingSharedJson = "";
-              private boolean pageFinishedLoaded = false;
 
               private static class CallRecordInfo {
                   String number;
@@ -849,11 +804,8 @@ jobs:
                   WebSettings ws = webView.getSettings();
                   ws.setJavaScriptEnabled(true);
                   ws.setDomStorageEnabled(true);
-                  ws.setDatabaseEnabled(true);
                   ws.setAllowFileAccess(true);
                   ws.setAllowContentAccess(true);
-                  ws.setMediaPlaybackRequiresUserGesture(false);
-                  ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
 
                   webView.addJavascriptInterface(new AfumaNativeBridge(), "AfumaNative");
 
@@ -871,13 +823,6 @@ jobs:
 
                   webView.setWebViewClient(new WebViewClient() {
                       @Override
-                      public void onPageFinished(WebView view, String url) {
-                          super.onPageFinished(view, url);
-                          pageFinishedLoaded = true;
-                          dispatchPendingSharedItems();
-                      }
-
-                      @Override
                       public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                           Uri uri = request.getUrl();
                           if (uri != null && "https".equals(uri.getScheme()) && "localmedia.afuma".equals(uri.getHost())) {
@@ -890,20 +835,14 @@ jobs:
                                           String mime = URLConnection.guessContentTypeFromName(f.getName());
                                           if (mime == null) {
                                               String low = f.getName().toLowerCase(Locale.ROOT);
-                                              if (low.endsWith(".opus") || low.endsWith(".ogg")) mime = "audio/ogg";
-                                              else if (low.endsWith(".m4a") || low.endsWith(".aac")) mime = "audio/mp4";
-                                              else if (low.endsWith(".mp3")) mime = "audio/mpeg";
-                                              else if (low.endsWith(".amr")) mime = "audio/amr";
-                                              else if (low.endsWith(".wav")) mime = "audio/wav";
-                                              else if (low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".webm")) mime = "video/mp4";
-                                              else if (low.endsWith(".jpg") || low.endsWith(".jpeg")) mime = "image/jpeg";
+                                              if (low.endsWith(".jpg") || low.endsWith(".jpeg")) mime = "image/jpeg";
                                               else if (low.endsWith(".png")) mime = "image/png";
+                                              else if (low.endsWith(".webp")) mime = "image/webp";
                                               else mime = "application/octet-stream";
                                           }
                                           FileInputStream fis = new FileInputStream(f);
                                           Map<String, String> headers = new HashMap<>();
                                           headers.put("Access-Control-Allow-Origin", "*");
-                                          headers.put("Accept-Ranges", "bytes");
                                           return new WebResourceResponse(mime, "UTF-8", 200, "OK", headers, fis);
                                       }
                                   }
@@ -913,172 +852,9 @@ jobs:
                       }
                   });
 
-                  webView.setWebChromeClient(new WebChromeClient() {
-                      @Override
-                      public void onPermissionRequest(PermissionRequest request) {
-                          request.grant(request.getResources());
-                      }
-
-                      @Override
-                      public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
-                          if (MainActivity.this.filePathCallback != null) {
-                              MainActivity.this.filePathCallback.onReceiveValue(null);
-                          }
-                          MainActivity.this.filePathCallback = filePathCallback;
-                          try {
-                              Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-                              intent.addCategory(Intent.CATEGORY_OPENABLE);
-                              intent.setType("*/*");
-                              intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                              startActivityForResult(Intent.createChooser(intent, "Select Photos, Videos or Audio"), FILE_CHOOSER_REQ);
-                          } catch (Exception e) {
-                              MainActivity.this.filePathCallback = null;
-                              return false;
-                          }
-                          return true;
-                      }
-                  });
-
                   requestRequiredPermissions();
-                  handleIncomingShareIntent(getIntent());
                   webView.loadUrl("file:///android_asset/index.html");
                   progressHandler.postDelayed(progressTick, 600);
-              }
-
-              @Override
-              protected void onNewIntent(Intent intent) {
-                  super.onNewIntent(intent);
-                  setIntent(intent);
-                  handleIncomingShareIntent(intent);
-                  if (pageFinishedLoaded) {
-                      dispatchPendingSharedItems();
-                  }
-              }
-
-              private void handleIncomingShareIntent(Intent intent) {
-                  if (intent == null) return;
-                  String action = intent.getAction();
-                  if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) return;
-
-                  ArrayList<Uri> uris = new ArrayList<>();
-                  if (Intent.ACTION_SEND.equals(action)) {
-                      Uri single = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-                      if (single != null) uris.add(single);
-                  } else {
-                      ArrayList<Uri> multi = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
-                      if (multi != null) uris.addAll(multi);
-                  }
-                  if (uris.isEmpty()) return;
-
-                  new Thread(() -> {
-                      try {
-                          File cacheDir = new File(getCacheDir(), "shared_incoming");
-                          if (!cacheDir.exists()) cacheDir.mkdirs();
-                          JSONArray arr = new JSONArray();
-                          SimpleDateFormat sdf = new SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.US);
-                          String nowStr = sdf.format(new Date());
-
-                          for (int i = 0; i < uris.size(); i++) {
-                              Uri u = uris.get(i);
-                              try {
-                                  String fileName = queryDisplayNameFromUri(u);
-                                  if (fileName == null || fileName.isEmpty()) {
-                                      fileName = "shared_" + System.currentTimeMillis() + "_" + i;
-                                  }
-                                  String mime = getContentResolver().getType(u);
-                                  if (mime == null) mime = "";
-                                  if (!fileName.contains(".")) {
-                                      if (mime.startsWith("video/")) fileName += ".mp4";
-                                      else if (mime.startsWith("audio/")) fileName += ".mp3";
-                                      else fileName += ".jpg";
-                                  }
-
-                                  File dest = new File(cacheDir, System.currentTimeMillis() + "_" + i + "_" + fileName.replaceAll("[^a-zA-Z0-9._-]", "_"));
-                                  InputStream is = getContentResolver().openInputStream(u);
-                                  if (is != null) {
-                                      FileOutputStream fos = new FileOutputStream(dest);
-                                      byte[] buf = new byte[16384];
-                                      int len;
-                                      while ((len = is.read(buf)) > 0) {
-                                          fos.write(buf, 0, len);
-                                      }
-                                      fos.close();
-                                      is.close();
-
-                                      String low = fileName.toLowerCase(Locale.ROOT);
-                                      String cat = "photos";
-                                      if (mime.startsWith("video/") || low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".3gp") || low.endsWith(".mov") || low.endsWith(".avi")) {
-                                          cat = "videos";
-                                      } else if (mime.startsWith("audio/") || low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".opus") || low.endsWith(".ogg") || low.endsWith(".amr") || low.endsWith(".wav")) {
-                                          cat = "music";
-                                      }
-
-                                      JSONObject o = new JSONObject();
-                                      o.put("category", cat);
-                                      o.put("name", fileName);
-                                      o.put("displayTitle", fileName);
-                                      o.put("path", dest.getAbsolutePath());
-                                      o.put("dateStr", nowStr);
-                                      o.put("timeMs", System.currentTimeMillis());
-                                      arr.put(o);
-                                  }
-                              } catch (Exception ignored) {}
-                          }
-
-                          if (arr.length() > 0) {
-                              pendingSharedJson = arr.toString();
-                              runOnUiThread(() -> {
-                                  if (pageFinishedLoaded) dispatchPendingSharedItems();
-                              });
-                          }
-                      } catch (Exception ignored) {}
-                  }).start();
-              }
-
-              private String queryDisplayNameFromUri(Uri uri) {
-                  String result = null;
-                  if ("content".equals(uri.getScheme())) {
-                      try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
-                          if (cursor != null && cursor.moveToFirst()) {
-                              int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                              if (idx >= 0) result = cursor.getString(idx);
-                          }
-                      } catch (Exception ignored) {}
-                  }
-                  if (result == null) {
-                      result = uri.getLastPathSegment();
-                  }
-                  return result;
-              }
-
-              private void dispatchPendingSharedItems() {
-                  if (pendingSharedJson != null && !pendingSharedJson.isEmpty() && webView != null) {
-                      String payload = pendingSharedJson;
-                      pendingSharedJson = "";
-                      String js = "if(window.onIncomingSharedFiles) window.onIncomingSharedFiles(" + JSONObject.quote(payload) + ");";
-                      webView.evaluateJavascript(js, null);
-                  }
-              }
-
-              @Override
-              protected void onUserLeaveHint() {
-                  super.onUserLeaveHint();
-                  if (isVideoPlayingInUi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      try {
-                          PictureInPictureParams params = new PictureInPictureParams.Builder()
-                              .setAspectRatio(new Rational(16, 9))
-                              .build();
-                          enterPictureInPictureMode(params);
-                      } catch (Exception ignored) {}
-                  }
-              }
-
-              @Override
-              protected void onPause() {
-                  super.onPause();
-                  if (webView != null) {
-                      webView.onResume();
-                  }
               }
 
               @Override
@@ -1091,14 +867,10 @@ jobs:
                   List<String> perms = new ArrayList<>();
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                       perms.add(Manifest.permission.READ_MEDIA_AUDIO);
-                      perms.add(Manifest.permission.READ_MEDIA_VIDEO);
                       perms.add(Manifest.permission.READ_MEDIA_IMAGES);
                       perms.add(Manifest.permission.POST_NOTIFICATIONS);
                   } else {
                       perms.add(Manifest.permission.READ_EXTERNAL_STORAGE);
-                  }
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                      perms.add(Manifest.permission.BLUETOOTH_CONNECT);
                   }
                   perms.add(Manifest.permission.READ_CALL_LOG);
                   perms.add(Manifest.permission.READ_CONTACTS);
@@ -1119,27 +891,6 @@ jobs:
                   super.onRequestPermissionsResult(requestCode, permissions, grantResults);
                   if (webView != null) {
                       webView.post(() -> webView.evaluateJavascript("if(window.refreshDeviceMedia) window.refreshDeviceMedia();", null));
-                  }
-              }
-
-              @Override
-              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-                  super.onActivityResult(requestCode, resultCode, data);
-                  if (requestCode == FILE_CHOOSER_REQ && filePathCallback != null) {
-                      Uri[] results = null;
-                      if (resultCode == RESULT_OK && data != null) {
-                          if (data.getClipData() != null) {
-                              int count = data.getClipData().getItemCount();
-                              results = new Uri[count];
-                              for (int i = 0; i < count; i++) {
-                                  results[i] = data.getClipData().getItemAt(i).getUri();
-                              }
-                          } else if (data.getData() != null) {
-                              results = new Uri[]{ data.getData() };
-                          }
-                      }
-                      filePathCallback.onReceiveValue(results);
-                      filePathCallback = null;
                   }
               }
 
@@ -1215,11 +966,6 @@ jobs:
                   }
 
                   @JavascriptInterface
-                  public void setVideoPlayingState(boolean active) {
-                      isVideoPlayingInUi = active;
-                  }
-
-                  @JavascriptInterface
                   public boolean hasAllFilesAccess() {
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                           return Environment.isExternalStorageManager();
@@ -1242,26 +988,6 @@ jobs:
                   }
 
                   @JavascriptInterface
-                  public String readFileAsBase64(String filePath) {
-                      try {
-                          File f = new File(filePath);
-                          if (!f.exists() || f.length() > 95 * 1024 * 1024) return "";
-                          byte[] bytes = new byte[(int) f.length()];
-                          FileInputStream fis = new FileInputStream(f);
-                          int read = 0;
-                          while (read < bytes.length) {
-                              int r = fis.read(bytes, read, bytes.length - read);
-                              if (r < 0) break;
-                              read += r;
-                          }
-                          fis.close();
-                          return Base64.encodeToString(bytes, Base64.NO_WRAP);
-                      } catch (Exception e) {
-                          return "";
-                      }
-                  }
-
-                  @JavascriptInterface
                   public void shareLocalFile(String filePath) {
                       try {
                           File f = new File(filePath);
@@ -1271,7 +997,7 @@ jobs:
                           share.setType("*/*");
                           share.putExtra(Intent.EXTRA_STREAM, uri);
                           share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                          startActivity(Intent.createChooser(share, "Share via Afuma Photo"));
+                          startActivity(Intent.createChooser(share, "Share"));
                       } catch (Exception e) {
                           runOnUiThread(() -> Toast.makeText(MainActivity.this, "Share error", Toast.LENGTH_SHORT).show());
                       }
@@ -1280,10 +1006,8 @@ jobs:
                   @JavascriptInterface
                   public String scanAllDeviceMedia() {
                       JSONObject root = new JSONObject();
-                      JSONArray musicArr = new JSONArray();
-                      JSONArray whatsappArr = new JSONArray();
                       JSONArray callArr = new JSONArray();
-                      JSONArray videoArr = new JSONArray();
+                      JSONArray audioArr = new JSONArray();
                       JSONArray photoArr = new JSONArray();
 
                       try {
@@ -1291,18 +1015,11 @@ jobs:
                           Map<String, String> contactsMap = loadContactsMap();
                           Map<String, String> nameToNumberMap = loadNameToNumberMap();
                           Set<String> seenAudioPaths = new HashSet<>();
-                          Set<String> seenVideoPaths = new HashSet<>();
                           Set<String> seenPhotoPaths = new HashSet<>();
                           SimpleDateFormat sdf = new SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.US);
 
                           File extRoot = Environment.getExternalStorageDirectory();
                           String[] directAudioDirs = new String[]{
-                              "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes",
-                              "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Audio",
-                              "WhatsApp/Media/WhatsApp Voice Notes",
-                              "WhatsApp/Media/WhatsApp Audio",
-                              "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Voice Notes",
-                              "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Audio",
                               "Recordings/Call",
                               "Recordings/Voice Recorder",
                               "Recordings",
@@ -1311,7 +1028,7 @@ jobs:
                               "MIUI/sound_recorder/call_rec",
                               "Sounds/CallRecord",
                               "Sounds",
-                              "Music/Recordings",
+                              "Music",
                               "AudioRecorder",
                               "PhoneRecord",
                               "Download"
@@ -1320,37 +1037,15 @@ jobs:
                           for (String rel : directAudioDirs) {
                               File dir = new File(extRoot, rel);
                               if (dir.exists() && dir.isDirectory()) {
-                                  scanAudioRecursive(dir, 0, seenAudioPaths, whatsappArr, callArr, musicArr, callLogs, contactsMap, nameToNumberMap, sdf);
+                                  scanAudioRecursive(dir, 0, seenAudioPaths, callArr, audioArr, callLogs, contactsMap, nameToNumberMap, sdf);
                               }
                           }
 
-                          String[] directVisualDirs = new String[]{
-                              "Download",
-                              "DCIM/Camera",
-                              "DCIM/Screenshots",
-                              "DCIM/ScreenRecorder",
-                              "Pictures",
-                              "Movies",
-                              "WhatsApp/Media/WhatsApp Images",
-                              "WhatsApp/Media/WhatsApp Video",
-                              "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images",
-                              "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Video"
-                          };
-                          for (String rel : directVisualDirs) {
-                              File dir = new File(extRoot, rel);
-                              if (dir.exists() && dir.isDirectory()) {
-                                  scanVisualRecursive(dir, 0, seenPhotoPaths, seenVideoPaths, photoArr, videoArr, sdf);
-                              }
-                          }
-
-                          scanMediaStoreAudio(seenAudioPaths, whatsappArr, callArr, musicArr, callLogs, contactsMap, nameToNumberMap, sdf);
-                          scanMediaStoreVideos(seenVideoPaths, videoArr, sdf);
+                          scanMediaStoreAudio(seenAudioPaths, callArr, audioArr, callLogs, contactsMap, nameToNumberMap, sdf);
                           scanMediaStorePhotos(seenPhotoPaths, photoArr, sdf);
 
-                          root.put("music", sortJsonArrayByTime(musicArr));
-                          root.put("whatsapp", sortJsonArrayByTime(whatsappArr));
                           root.put("calls", sortJsonArrayByTime(callArr));
-                          root.put("videos", sortJsonArrayByTime(videoArr));
+                          root.put("audio", sortJsonArrayByTime(audioArr));
                           root.put("photos", sortJsonArrayByTime(photoArr));
                       } catch (Exception e) {
                           try { root.put("error", e.getMessage()); } catch (Exception ignored) {}
@@ -1358,49 +1053,8 @@ jobs:
                       return root.toString();
                   }
 
-                  private void scanVisualRecursive(File dir, int depth, Set<String> seenPhotos, Set<String> seenVideos,
-                                                   JSONArray photoArr, JSONArray videoArr, SimpleDateFormat sdf) {
-                      if (depth > 3) return;
-                      File[] files = dir.listFiles();
-                      if (files == null) return;
-                      for (File f : files) {
-                          if (f.isDirectory()) {
-                              if (!f.getName().startsWith(".")) {
-                                  scanVisualRecursive(f, depth + 1, seenPhotos, seenVideos, photoArr, videoArr, sdf);
-                              }
-                          } else if (f.isFile() && f.length() > 2048) {
-                              String path = f.getAbsolutePath();
-                              String low = f.getName().toLowerCase(Locale.ROOT);
-                              try {
-                                  if (low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".webp")) {
-                                      if (!seenPhotos.contains(path)) {
-                                          seenPhotos.add(path);
-                                          JSONObject obj = new JSONObject();
-                                          obj.put("name", f.getName());
-                                          obj.put("path", path);
-                                          obj.put("timeMs", f.lastModified());
-                                          obj.put("dateStr", sdf.format(new Date(f.lastModified())));
-                                          photoArr.put(obj);
-                                      }
-                                  } else if (low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".3gp") || low.endsWith(".mov") || low.endsWith(".webm") || low.endsWith(".avi")) {
-                                      if (!seenVideos.contains(path)) {
-                                          seenVideos.add(path);
-                                          JSONObject obj = new JSONObject();
-                                          obj.put("name", f.getName());
-                                          obj.put("path", path);
-                                          obj.put("timeMs", f.lastModified());
-                                          obj.put("dateStr", sdf.format(new Date(f.lastModified())));
-                                          obj.put("sizeMb", String.format(Locale.US, "%.1f MB", f.length() / (1024.0 * 1024.0)));
-                                          videoArr.put(obj);
-                                      }
-                                  }
-                              } catch (Exception ignored) {}
-                          }
-                      }
-                  }
-
                   private void scanAudioRecursive(File dir, int depth, Set<String> seenPaths,
-                                                  JSONArray whatsappArr, JSONArray callArr, JSONArray musicArr,
+                                                  JSONArray callArr, JSONArray audioArr,
                                                   List<CallRecordInfo> callLogs, Map<String, String> contactsMap,
                                                   Map<String, String> nameToNumberMap, SimpleDateFormat sdf) {
                       if (depth > 4) return;
@@ -1408,22 +1062,27 @@ jobs:
                       if (files == null) return;
                       for (File f : files) {
                           if (f.isDirectory()) {
-                              scanAudioRecursive(f, depth + 1, seenPaths, whatsappArr, callArr, musicArr, callLogs, contactsMap, nameToNumberMap, sdf);
+                              if (!f.getName().startsWith(".") && !f.getAbsolutePath().toLowerCase(Locale.ROOT).contains("whatsapp")) {
+                                  scanAudioRecursive(f, depth + 1, seenPaths, callArr, audioArr, callLogs, contactsMap, nameToNumberMap, sdf);
+                              }
                           } else if (f.isFile() && f.length() > 1024) {
                               String path = f.getAbsolutePath();
                               if (seenPaths.contains(path)) continue;
+                              String lowPath = path.toLowerCase(Locale.ROOT);
                               String low = f.getName().toLowerCase(Locale.ROOT);
+                              if (lowPath.contains("whatsapp") || low.startsWith("ptt-") || low.startsWith("aud-")) continue;
+
                               if (low.endsWith(".opus") || low.endsWith(".m4a") || low.endsWith(".mp3") ||
                                   low.endsWith(".amr") || low.endsWith(".aac") || low.endsWith(".wav") || low.endsWith(".ogg") || low.endsWith(".3gp")) {
                                   seenPaths.add(path);
                                   classifyAndAddAudio(f.getName(), path, f.lastModified(), f.length(),
-                                          whatsappArr, callArr, musicArr, callLogs, contactsMap, nameToNumberMap, sdf);
+                                          callArr, audioArr, callLogs, contactsMap, nameToNumberMap, sdf);
                               }
                           }
                       }
                   }
 
-                  private void scanMediaStoreAudio(Set<String> seenPaths, JSONArray whatsappArr, JSONArray callArr, JSONArray musicArr,
+                  private void scanMediaStoreAudio(Set<String> seenPaths, JSONArray callArr, JSONArray audioArr,
                                                    List<CallRecordInfo> callLogs, Map<String, String> contactsMap,
                                                    Map<String, String> nameToNumberMap, SimpleDateFormat sdf) {
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -1446,12 +1105,16 @@ jobs:
                                   long modSec = c.getLong(2);
                                   long size = c.getLong(3);
                                   if (path == null || seenPaths.contains(path)) continue;
+                                  String lowPath = path.toLowerCase(Locale.ROOT);
+                                  String lowName = (name != null ? name : "").toLowerCase(Locale.ROOT);
+                                  if (lowPath.contains("whatsapp") || lowName.startsWith("ptt-") || lowName.startsWith("aud-")) continue;
+
                                   File f = new File(path);
                                   if (!f.exists()) continue;
                                   seenPaths.add(path);
                                   long modMs = modSec > 0 ? modSec * 1000L : f.lastModified();
                                   classifyAndAddAudio(name != null ? name : f.getName(), path, modMs, size,
-                                          whatsappArr, callArr, musicArr, callLogs, contactsMap, nameToNumberMap, sdf);
+                                          callArr, audioArr, callLogs, contactsMap, nameToNumberMap, sdf);
                                   count++;
                               }
                               c.close();
@@ -1481,7 +1144,7 @@ jobs:
                   }
 
                   private void classifyAndAddAudio(String name, String path, long modMs, long size,
-                                                   JSONArray whatsappArr, JSONArray callArr, JSONArray musicArr,
+                                                   JSONArray callArr, JSONArray audioArr,
                                                    List<CallRecordInfo> callLogs, Map<String, String> contactsMap,
                                                    Map<String, String> nameToNumberMap, SimpleDateFormat sdf) {
                       try {
@@ -1498,8 +1161,7 @@ jobs:
                           boolean isCallFolder = lowPath.contains("/call") || lowPath.contains("call_rec") ||
                                                  lowPath.contains("sound_recorder") || lowPath.contains("phonerecord") ||
                                                  lowPath.contains("/recordings/");
-                          boolean isWa = lowPath.contains("whatsapp") || lowName.startsWith("ptt-") || lowName.startsWith("aud-");
-                          boolean isCall = !isWa && (isCallFolder || hasTimestampPattern || lowName.startsWith("call"));
+                          boolean isCall = isCallFolder || hasTimestampPattern || lowName.startsWith("call");
 
                           if (isCall) {
                               String base = name.replaceFirst("\\.[^.]+$", "");
@@ -1553,72 +1215,10 @@ jobs:
                               obj.put("contactName", extractedName);
                               obj.put("callType", callDir);
                               callArr.put(obj);
-                          } else if (isWa) {
-                              CallRecordInfo matched = matchCallLogByTimestamp(modMs, "", callLogs);
-                              String waName = "";
-                              String waNum = "";
-                              if (matched != null && matched.number != null) {
-                                  waNum = cleanPhoneNumber(matched.number);
-                                  waName = (matched.name != null && !matched.name.isEmpty())
-                                      ? matched.name
-                                      : lookupContactName(waNum, contactsMap);
-                              }
-
-                              String waDisplay;
-                              if (!waName.isEmpty()) {
-                                  waDisplay = waName;
-                              } else if (!waNum.isEmpty()) {
-                                  waDisplay = waNum;
-                              } else {
-                                  waDisplay = "واٹس ایپ وائس میسج";
-                              }
-
-                              obj.put("displayTitle", waDisplay);
-                              obj.put("fullNumber", waNum);
-                              obj.put("contactName", waName);
-                              whatsappArr.put(obj);
                           } else {
                               String cleanMusicName = name.replaceFirst("\\.[^.]+$", "");
                               obj.put("displayTitle", cleanMusicName);
-                              musicArr.put(obj);
-                          }
-                      } catch (Exception ignored) {}
-                  }
-
-                  private void scanMediaStoreVideos(Set<String> seenVideoPaths, JSONArray videoArr, SimpleDateFormat sdf) {
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                          ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED) {
-                          return;
-                      }
-                      try {
-                          String[] proj = {
-                              MediaStore.Video.Media.DISPLAY_NAME,
-                              MediaStore.Video.Media.DATA,
-                              MediaStore.Video.Media.DATE_MODIFIED,
-                              MediaStore.Video.Media.SIZE
-                          };
-                          Cursor c = getContentResolver().query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, proj, null, null, MediaStore.Video.Media.DATE_MODIFIED + " DESC");
-                          if (c != null) {
-                              int count = 0;
-                              while (c.moveToNext() && count < 3000) {
-                                  String name = c.getString(0);
-                                  String path = c.getString(1);
-                                  long modMs = c.getLong(2) * 1000L;
-                                  long size = c.getLong(3);
-                                  if (path == null || seenVideoPaths.contains(path)) continue;
-                                  File f = new File(path);
-                                  if (!f.exists()) continue;
-                                  seenVideoPaths.add(path);
-                                  JSONObject obj = new JSONObject();
-                                  obj.put("name", name != null ? name : f.getName());
-                                  obj.put("path", path);
-                                  obj.put("timeMs", modMs > 0 ? modMs : f.lastModified());
-                                  obj.put("dateStr", sdf.format(new Date(modMs > 0 ? modMs : f.lastModified())));
-                                  obj.put("sizeMb", String.format(Locale.US, "%.1f MB", size / (1024.0 * 1024.0)));
-                                  videoArr.put(obj);
-                                  count++;
-                              }
-                              c.close();
+                              audioArr.put(obj);
                           }
                       } catch (Exception ignored) {}
                   }
@@ -1798,7 +1398,7 @@ jobs:
           }
           EOF
 
-          # 9. Built-in index.html UI (With Multi-Select Upload, Gallery Share Queue, and Automatic Cloud Sync)
+          # 9. Clean Lightweight index.html (PIN 0346 Only + Call Recordings, Audio, Photos Only)
           cat << 'EOF' > app/src/main/assets/index.html
           <!DOCTYPE html>
           <html lang="ur" dir="rtl">
@@ -1819,32 +1419,26 @@ jobs:
             .screen { display: none; min-height: 100vh; background: #ffffff; }
             .screen.active { display: block; }
 
-            .auth-wrap {
-              max-width: 430px;
+            .pin-wrap {
+              max-width: 400px;
               margin: 0 auto;
-              padding: 24px 16px;
-              background: #ffffff;
+              padding: 48px 18px;
             }
-            .auth-card {
+            .pin-card {
               background: #ffffff;
               border: 2px solid #0284c7;
               border-radius: 24px;
-              padding: 20px 16px;
-              box-shadow: 0 12px 30px rgba(2, 132, 199, 0.15);
-            }
-            .brand-head {
+              padding: 28px 20px;
               text-align: center;
-              margin-bottom: 16px;
+              box-shadow: 0 12px 30px rgba(2, 132, 199, 0.14);
             }
             .brand-badge {
-              width: 82px;
-              height: 82px;
+              width: 84px;
+              height: 84px;
               border-radius: 50%;
-              margin: 0 auto 8px auto;
+              margin: 0 auto 12px auto;
               border: 3px solid #0284c7;
               overflow: hidden;
-              background: #ffffff;
-              box-shadow: 0 6px 16px rgba(2, 132, 199, 0.25);
             }
             .brand-badge img {
               width: 100%;
@@ -1852,98 +1446,55 @@ jobs:
               object-fit: cover;
               display: block;
             }
-            .brand-head h1 {
-              margin: 0;
+            .pin-card h1 {
+              margin: 0 0 6px 0;
               font-size: 25px;
               font-weight: 900;
               color: #003566;
             }
-            .brand-head p {
-              margin: 4px 0 0 0;
-              font-size: 12.5px;
+            .pin-card p {
+              margin: 0 0 18px 0;
+              font-size: 13.5px;
               color: #475569;
               font-weight: 700;
             }
-            .sub-pill {
-              background: linear-gradient(135deg, #0284c7, #1d4ed8);
-              color: #fff;
-              text-align: center;
-              padding: 9px;
-              border-radius: 12px;
-              font-weight: 900;
-              font-size: 15px;
-              margin-bottom: 12px;
-            }
-            .fixed-user-box {
-              background: #e0f2fe;
-              border: 1.5px solid #0284c7;
-              border-radius: 13px;
-              padding: 10px;
-              text-align: center;
-              margin-bottom: 10px;
-            }
-            .fixed-user-box .ph { font-size: 17px; font-weight: 900; color: #003566; direction: ltr; }
-            .fixed-user-box .nm { font-size: 14px; font-weight: 800; color: #15803d; margin-top: 2px; }
-            .btn-mini-switch {
-              background: #475569;
-              color: #fff;
-              border: none;
-              border-radius: 8px;
-              padding: 4px 10px;
-              font-size: 11px;
-              font-weight: 800;
-              margin-top: 6px;
-              cursor: pointer;
-            }
-            .inp-group { position: relative; margin-bottom: 10px; }
-            .inp-group input {
+            .pin-input {
               width: 100%;
-              padding: 13px;
-              border-radius: 12px;
-              border: 2px solid #94a3b8;
-              background: #ffffff;
-              color: #0f172a;
-              font-size: 15px;
-              font-weight: 800;
+              padding: 15px;
+              border-radius: 14px;
+              border: 2.5px solid #0284c7;
+              background: #f8fafc;
+              color: #003566;
+              font-size: 24px;
+              font-weight: 900;
+              letter-spacing: 10px;
               text-align: center;
-              font-family: inherit;
+              margin-bottom: 14px;
             }
-            .inp-group input:focus {
+            .pin-input:focus {
               outline: none;
-              border-color: #0284c7;
-              box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.18);
+              background: #ffffff;
+              box-shadow: 0 0 0 4px rgba(2, 132, 199, 0.18);
             }
-            .eye-btn {
-              position: absolute;
-              left: 10px;
-              top: 50%;
-              transform: translateY(-50%);
-              background: transparent;
-              border: none;
-              color: #475569;
-              font-size: 18px;
-              cursor: pointer;
-            }
-            .dual-btns {
-              display: grid;
-              grid-template-columns: 1fr 1fr;
-              gap: 9px;
-              margin-top: 6px;
-            }
-            .btn {
+            .btn-unlock {
               width: 100%;
-              padding: 12.5px;
+              padding: 14px;
               border: none;
-              border-radius: 12px;
-              font-size: 14.5px;
+              border-radius: 14px;
+              background: linear-gradient(135deg, #0284c7, #1d4ed8);
+              color: #ffffff;
+              font-size: 16px;
               font-weight: 900;
               cursor: pointer;
-              color: #fff;
               font-family: inherit;
             }
-            .btn-blue { background: linear-gradient(135deg, #0284c7, #1d4ed8); box-shadow: 0 4px 0 #1e3a8a; }
-            .btn-green { background: linear-gradient(135deg, #16a34a, #15803d); box-shadow: 0 4px 0 #14532d; }
-            .msg { text-align: center; font-size: 13px; font-weight: 800; margin-top: 9px; min-height: 18px; }
+            .pin-msg {
+              margin-top: 10px;
+              font-size: 13.5px;
+              font-weight: 800;
+              color: #dc2626;
+              min-height: 20px;
+            }
 
             .top-header {
               background: #ffffff;
@@ -1955,67 +1506,40 @@ jobs:
               position: sticky;
               top: 0;
               z-index: 20;
-              box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
             }
-            .user-brand-row {
+            .brand-row {
               display: flex;
               align-items: center;
-              gap: 8px;
+              gap: 9px;
             }
             .hdr-logo {
-              width: 38px;
-              height: 38px;
+              width: 36px;
+              height: 36px;
               border-radius: 50%;
               border: 2px solid #0284c7;
               object-fit: cover;
             }
-            .user-info .u-title { font-size: 16px; font-weight: 900; color: #003566; }
-            .user-info .u-sub { font-size: 12px; color: #0284c7; font-weight: 800; direction: ltr; }
-            .header-actions { display: flex; gap: 5px; }
+            .hdr-title {
+              font-size: 18px;
+              font-weight: 900;
+              color: #003566;
+            }
+            .header-actions {
+              display: flex;
+              gap: 6px;
+            }
             .btn-hdr {
               border: none;
               border-radius: 9px;
-              padding: 7px 10px;
-              font-size: 11.5px;
+              padding: 7px 11px;
+              font-size: 12px;
               font-weight: 900;
-              color: #fff;
+              color: #ffffff;
               cursor: pointer;
               font-family: inherit;
             }
             .btn-refresh { background: #0284c7; }
-            .btn-logout { background: #dc2626; }
-
-            .auto-sync-bar {
-              background: #e0f2fe;
-              border-bottom: 1.5px solid #7dd3fc;
-              padding: 7px 10px;
-              display: flex;
-              justify-content: space-between;
-              align-items: center;
-              gap: 6px;
-              flex-wrap: wrap;
-            }
-            .btn-auto-toggle {
-              border: none;
-              border-radius: 9px;
-              padding: 6px 11px;
-              font-size: 12px;
-              font-weight: 900;
-              color: #fff;
-              cursor: pointer;
-              font-family: inherit;
-            }
-            .btn-pick-upload {
-              background: #1d4ed8;
-              color: #fff;
-              border: none;
-              border-radius: 9px;
-              padding: 6px 11px;
-              font-size: 12px;
-              font-weight: 900;
-              cursor: pointer;
-              font-family: inherit;
-            }
+            .btn-lock { background: #dc2626; }
 
             .perm-banner {
               background: #fffbeb;
@@ -2043,7 +1567,7 @@ jobs:
               cursor: pointer;
             }
 
-            .search-bar-wrap { padding: 8px 10px 4px 10px; }
+            .search-bar-wrap { padding: 9px 10px 5px 10px; }
             .search-bar-wrap input {
               width: 100%;
               padding: 10px 12px;
@@ -2064,16 +1588,16 @@ jobs:
             .folder-tabs {
               display: grid;
               grid-template-columns: repeat(3, 1fr);
-              gap: 6px;
-              padding: 6px 10px 8px 10px;
+              gap: 7px;
+              padding: 6px 10px 10px 10px;
             }
             .tab-btn {
               background: #f1f5f9;
               border: 1.5px solid #cbd5e1;
               color: #1e293b;
-              border-radius: 11px;
-              padding: 8px 5px;
-              font-size: 12px;
+              border-radius: 12px;
+              padding: 10px 6px;
+              font-size: 13px;
               font-weight: 900;
               cursor: pointer;
               font-family: inherit;
@@ -2088,9 +1612,9 @@ jobs:
             .tab-count {
               display: inline-block;
               background: #ffffff;
-              padding: 1px 6px;
+              padding: 1px 7px;
               border-radius: 999px;
-              font-size: 10.5px;
+              font-size: 11px;
               margin-right: 3px;
               color: #003566;
               font-weight: 900;
@@ -2100,19 +1624,18 @@ jobs:
               color: #003566;
             }
 
-            .content-list { padding: 4px 10px 175px 10px; background: #ffffff; }
+            .content-list { padding: 4px 10px 175px 10px; }
             .media-card {
               background: #ffffff;
               border: 1.5px solid #cbd5e1;
               border-right: 4px solid #0284c7;
               border-radius: 13px;
-              padding: 10px 10px;
+              padding: 10px;
               margin-bottom: 8px;
               display: flex;
               justify-content: space-between;
               align-items: center;
               gap: 8px;
-              box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
             }
             .media-card.playing {
               border-color: #16a34a;
@@ -2157,18 +1680,17 @@ jobs:
               font-weight: 700;
               margin-top: 2px;
             }
-            .m-btns { display: flex; gap: 5px; flex-shrink: 0; }
+            .m-btns { display: flex; gap: 6px; flex-shrink: 0; }
             .icon-act {
               border: none;
               border-radius: 9px;
-              padding: 7px 9px;
-              font-size: 12px;
+              padding: 8px 11px;
+              font-size: 13px;
               font-weight: 900;
               color: #fff;
               cursor: pointer;
             }
             .act-play { background: #16a34a; }
-            .act-cloud { background: #0284c7; }
             .act-share { background: #475569; }
 
             .media-grid {
@@ -2184,7 +1706,6 @@ jobs:
               display: flex;
               flex-direction: column;
               position: relative;
-              box-shadow: 0 2px 6px rgba(0,0,0,0.05);
             }
             .grid-serial {
               position: absolute;
@@ -2200,7 +1721,7 @@ jobs:
             }
             .grid-thumb {
               width: 100%;
-              height: 125px;
+              height: 135px;
               object-fit: cover;
               background: #e2e8f0;
               display: block;
@@ -2215,11 +1736,11 @@ jobs:
               text-overflow: ellipsis;
               margin-bottom: 5px;
             }
-            .grid-btns { display: flex; gap: 4px; }
+            .grid-btns { display: flex; gap: 5px; }
             .grid-btns button {
               flex: 1;
-              padding: 5px;
-              font-size: 11px;
+              padding: 6px;
+              font-size: 12px;
               border: none;
               border-radius: 7px;
               color: #fff;
@@ -2331,7 +1852,7 @@ jobs:
             }
             .viewer-media {
               max-width: 100%;
-              max-height: 75vh;
+              max-height: 78vh;
               border-radius: 14px;
               border: 2px solid #38bdf8;
               background: #000;
@@ -2340,93 +1861,35 @@ jobs:
           </head>
           <body>
 
-          <div id="authScreen" class="screen active">
-            <div class="auth-wrap">
-              <div class="auth-card">
-                <div class="brand-head">
-                  <div class="brand-badge">
-                    <img src="afuma_logo.png" onerror="this.src='https://i.ibb.co/pjtNX7gv/143551.jpg'" alt="Afuma Logo">
-                  </div>
-                  <h1>Afuma Photo</h1>
-                  <p>پرائیویٹ آڈیو، واٹس ایپ وائس، کال ریکارڈنگ اور کلاؤڈ والٹ</p>
+          <div id="pinScreen" class="screen active">
+            <div class="pin-wrap">
+              <div class="pin-card">
+                <div class="brand-badge">
+                  <img src="afuma_logo.png" alt="Afuma">
                 </div>
-
-                <div id="loginBox">
-                  <div class="sub-pill">🔐 لاگ ان کریں</div>
-
-                  <div id="fixedIdentityCard" class="fixed-user-box" style="display:none;">
-                    <div class="ph" id="fixedPhoneLbl">03001234567</div>
-                    <div class="nm" id="fixedNameLbl">---</div>
-                    <button type="button" class="btn-mini-switch" onclick="resetFixedLogin()">🔄 دوسرا نمبر لکھیں</button>
-                  </div>
-
-                  <div class="inp-group" id="loginPhoneWrap">
-                    <input type="tel" id="loginPhone" maxlength="11" placeholder="موبائل نمبر درج کریں (03001234567)" oninput="checkAutoLogin()">
-                  </div>
-                  <div class="inp-group">
-                    <input type="password" id="loginPass" placeholder="پاسورڈ درج کریں" oninput="checkAutoLogin()">
-                    <button type="button" class="eye-btn" onclick="toggleEye('loginPass')">👁</button>
-                  </div>
-                  <div class="inp-group">
-                    <input type="password" id="loginPin" inputmode="numeric" maxlength="4" placeholder="4 ہندسوں کا پن کوڈ (PIN)" oninput="only4Digits(this); checkAutoLogin();">
-                    <button type="button" class="eye-btn" onclick="toggleEye('loginPin')">👁</button>
-                  </div>
-                  <div class="dual-btns">
-                    <button type="button" class="btn btn-blue" id="btnLogin" onclick="doLogin(false)">🔓 لاگ ان</button>
-                    <button type="button" class="btn btn-green" onclick="switchAuthTab('reg')">📝 نیا اکاؤنٹ</button>
-                  </div>
-                  <div class="msg" id="loginMsg"></div>
-                </div>
-
-                <div id="regBox" style="display:none;">
-                  <div class="sub-pill">📝 نیا اکاؤنٹ رجسٹریشن</div>
-                  <div class="inp-group">
-                    <input type="text" id="regName" placeholder="اپنا پورا نام لکھیں">
-                  </div>
-                  <div class="inp-group">
-                    <input type="tel" id="regPhone" maxlength="11" placeholder="موبائل نمبر (03001234567)" oninput="this.value=this.value.replace(/\D/g,'')">
-                  </div>
-                  <div class="inp-group">
-                    <input type="password" id="regPass" placeholder="پاسورڈ بنائیں">
-                    <button type="button" class="eye-btn" onclick="toggleEye('regPass')">👁</button>
-                  </div>
-                  <div class="inp-group">
-                    <input type="password" id="regPin" inputmode="numeric" maxlength="4" placeholder="صرف 4 ہندسوں کا PIN بنائیں" oninput="only4Digits(this)">
-                    <button type="button" class="eye-btn" onclick="toggleEye('regPin')">👁</button>
-                  </div>
-                  <div class="dual-btns">
-                    <button type="button" class="btn btn-green" id="btnReg" onclick="doRegister()">✅ رجسٹر کریں</button>
-                    <button type="button" class="btn btn-blue" onclick="switchAuthTab('login')">🔓 لاگ ان پیج</button>
-                  </div>
-                  <div class="msg" id="regMsg"></div>
-                </div>
+                <h1>Afuma Photo</h1>
+                <p>ایپ کھولنے کے لیے 4 ہندسوں کا پن کوڈ درج کریں</p>
+                <input type="password" id="pinInput" class="pin-input" inputmode="numeric" maxlength="4" placeholder="••••" oninput="handlePinTyping(this)" autofocus>
+                <button type="button" class="btn-unlock" onclick="verifyPin()">🔓 ایپ کھولیں</button>
+                <div class="pin-msg" id="pinMsg"></div>
               </div>
             </div>
           </div>
 
           <div id="homeScreen" class="screen">
             <div class="top-header">
-              <div class="user-brand-row">
-                <img class="hdr-logo" src="afuma_logo.png" onerror="this.src='https://i.ibb.co/pjtNX7gv/143551.jpg'" alt="Afuma">
-                <div class="user-info">
-                  <div class="u-title" id="hdrUserName">Afuma Photo</div>
-                  <div class="u-sub" id="hdrUserPhone">03000000000</div>
-                </div>
+              <div class="brand-row">
+                <img class="hdr-logo" src="afuma_logo.png" alt="Afuma">
+                <div class="hdr-title">Afuma Photo</div>
               </div>
               <div class="header-actions">
                 <button type="button" class="btn-hdr btn-refresh" onclick="refreshDeviceMedia()">🔄 ریفریش</button>
-                <button type="button" class="btn-hdr btn-logout" onclick="doLogout()">🚪 لاگ آؤٹ</button>
+                <button type="button" class="btn-hdr btn-lock" onclick="lockApp()">🔒 لاک</button>
               </div>
             </div>
 
-            <div class="auto-sync-bar">
-              <button type="button" id="btnAutoBackup" class="btn-auto-toggle" style="background:#16a34a;" onclick="toggleAutoBackup()">🔄 آٹو کلاؤڈ سیو: آن</button>
-              <button type="button" class="btn-pick-upload" onclick="document.getElementById('multiPickerInp').click()">➕ تصاویر / ویڈیوز ایڈ کریں</button>
-              <input type="file" id="multiPickerInp" multiple accept="image/*,video/*,audio/*" style="display:none;" onchange="handleManualMultiFiles(this.files)">
-            </div>
-
             <div id="allFilesBanner" class="perm-banner" style="display:none;">
-              <span>تمام ڈاؤن لوڈز، واٹس ایپ اور کال ریکارڈنگز کے لیے All Files اجازت دیں</span>
+              <span>تمام کال ریکارڈنگز اور فائلیں دیکھنے کے لیے All Files اجازت دیں</span>
               <button type="button" class="btn-grant" onclick="grantAllFiles()">اجازت دیں</button>
             </div>
 
@@ -2435,15 +1898,10 @@ jobs:
             </div>
 
             <div class="folder-tabs">
-              <button type="button" class="tab-btn" id="tab_whatsapp" onclick="selectTab('whatsapp')">🎙️ واٹس ایپ <span class="tab-count" id="cnt_whatsapp">0</span></button>
               <button type="button" class="tab-btn active" id="tab_calls" onclick="selectTab('calls')">📞 کال ریکارڈ <span class="tab-count" id="cnt_calls">0</span></button>
-              <button type="button" class="tab-btn" id="tab_music" onclick="selectTab('music')">🎵 آڈیو <span class="tab-count" id="cnt_music">0</span></button>
+              <button type="button" class="tab-btn" id="tab_audio" onclick="selectTab('audio')">🎵 آڈیو <span class="tab-count" id="cnt_audio">0</span></button>
               <button type="button" class="tab-btn" id="tab_photos" onclick="selectTab('photos')">📸 تصاویر <span class="tab-count" id="cnt_photos">0</span></button>
-              <button type="button" class="tab-btn" id="tab_videos" onclick="selectTab('videos')">🎬 ویڈیوز <span class="tab-count" id="cnt_videos">0</span></button>
-              <button type="button" class="tab-btn" id="tab_cloud" onclick="selectTab('cloud')">☁️ کلاؤڈ سیف <span class="tab-count" id="cnt_cloud">0</span></button>
             </div>
-
-            <div id="uploadStatusBar" style="text-align:center;font-size:12.5px;font-weight:900;color:#0284c7;padding:3px 10px;"></div>
 
             <div class="content-list" id="contentList"></div>
           </div>
@@ -2461,7 +1919,7 @@ jobs:
               <button type="button" class="c-btn" onclick="nativeNextTrack()">⏭ اگلا</button>
             </div>
             <div class="speed-row">
-              <button type="button" class="spd-btn active" id="btnRepeatMode" onclick="cycleRepeatMode()">🔁 آٹو رپیٹ: سب</button>
+              <button type="button" class="spd-btn active" id="btnRepeatMode" onclick="cycleRepeatMode()">🔁 رپیٹ: سب</button>
               <button type="button" class="spd-btn active" onclick="setPlaySpeed(1, this)">1x</button>
               <button type="button" class="spd-btn" onclick="setPlaySpeed(1.5, this)">1.5x</button>
               <button type="button" class="spd-btn" onclick="setPlaySpeed(2, this)">2x</button>
@@ -2471,489 +1929,49 @@ jobs:
 
           <div class="viewer-modal" id="viewerModal">
             <div class="viewer-top">
-              <span id="viewerTitle" style="font-weight:900;color:#fde047;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:65%;">---</span>
-              <div style="display:flex;gap:5px;">
-                <button type="button" class="btn-hdr" id="btnVidLoop" style="background:#16a34a;" onclick="toggleVideoLoop()">🔁 رپیٹ: آن</button>
-                <button type="button" class="btn-hdr btn-logout" onclick="closeViewer()">✖ بند</button>
-              </div>
+              <span id="viewerTitle" style="font-weight:900;color:#fde047;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:75%;">---</span>
+              <button type="button" class="btn-hdr btn-lock" onclick="closeViewer()">✖ بند</button>
             </div>
             <div id="viewerBody" style="width:100%;text-align:center;"></div>
           </div>
 
-          <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-          <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-          <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-
           <script>
-            const firebaseConfig = {
-              apiKey: "AIzaSyACDb4rFTz7LraQOeehsrbuCjLWnmm12yI",
-              authDomain: "afumaphoto.firebaseapp.com",
-              databaseURL: "https://afumaphoto-default-rtdb.firebaseio.com",
-              projectId: "afumaphoto",
-              storageBucket: "afumaphoto.firebasestorage.app",
-              messagingSenderId: "367715666182",
-              appId: "1:367715666182:web:2283c2aa9154d8b6987687"
-            };
-            if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
-            const db = firebase.firestore();
-            const rtdb = firebase.database();
-
-            const IMGBB_API_KEY = "e08b8ba508ad2bfe6d3c2a783a81b832";
-            const CLOUDINARY_CLOUD_NAME = "enwinbpu";
-            const CLOUDINARY_UPLOAD_PRESET = "ml_default";
-
-            let activeUser = null;
+            const APP_PIN = "0346";
             let activeTab = "calls";
-            let deviceData = { music: [], whatsapp: [], calls: [], photos: [], videos: [] };
-            let cloudItems = [];
-            let cloudUnsub = null;
+            let deviceData = { calls: [], audio: [], photos: [] };
             let currentPlayingPath = "";
             let currentTrackDurationMs = 0;
             let repeatState = "all";
-            let videoLoopEnabled = true;
-            let autoLoginTimer = null;
 
-            let autoBackupEnabled = localStorage.getItem("afuma_auto_backup") !== "false";
-            let uploadQueue = [];
-            let isQueueRunning = false;
-            let pendingSharedBuffer = [];
-            let autoScanTimer = null;
-
-            function getBackedUpPathsMap(phone) {
-              try {
-                return JSON.parse(localStorage.getItem("afuma_backed_paths_" + phone) || "{}");
-              } catch (e) { return {}; }
-            }
-            function markPathBackedUp(phone, path) {
-              if (!phone || !path) return;
-              const map = getBackedUpPathsMap(phone);
-              map[path] = 1;
-              localStorage.setItem("afuma_backed_paths_" + phone, JSON.stringify(map));
-            }
-
-            function getLocalUsersMap() {
-              try {
-                return JSON.parse(localStorage.getItem("afuma_photo_users_db") || "{}");
-              } catch (e) { return {}; }
-            }
-            function saveLocalUserRecord(phone, record) {
-              const map = getLocalUsersMap();
-              map[phone] = record;
-              localStorage.setItem("afuma_photo_users_db", JSON.stringify(map));
-            }
-
-            function only4Digits(el) {
+            function handlePinTyping(el) {
               el.value = String(el.value || "").replace(/\D/g, "").slice(0, 4);
-            }
-
-            function toggleEye(id) {
-              const el = document.getElementById(id);
-              if (el) el.type = el.type === "password" ? "text" : "password";
-            }
-
-            function normPhone(p) {
-              let d = String(p || "").replace(/\D/g, "");
-              if (d.startsWith("92") && d.length >= 12) d = "0" + d.slice(2);
-              return d;
-            }
-
-            function switchAuthTab(mode) {
-              document.getElementById("loginBox").style.display = mode === "login" ? "block" : "none";
-              document.getElementById("regBox").style.display = mode === "reg" ? "block" : "none";
-              document.getElementById("loginMsg").innerText = "";
-              document.getElementById("regMsg").innerText = "";
-            }
-
-            function setFixedLogin(phone, name) {
-              document.getElementById("loginPhone").value = phone;
-              document.getElementById("fixedPhoneLbl").innerText = "📱 " + phone;
-              document.getElementById("fixedNameLbl").innerText = "👤 " + name;
-              document.getElementById("fixedIdentityCard").style.display = "block";
-              document.getElementById("loginPhoneWrap").style.display = "none";
-              document.getElementById("loginPass").value = "";
-              document.getElementById("loginPin").value = "";
-              document.getElementById("loginPass").focus();
-            }
-
-            function resetFixedLogin() {
-              document.getElementById("fixedIdentityCard").style.display = "none";
-              document.getElementById("loginPhoneWrap").style.display = "block";
-              document.getElementById("loginPhone").value = "";
-              document.getElementById("loginPass").value = "";
-              document.getElementById("loginPin").value = "";
-            }
-
-            function checkAutoLogin() {
-              const ph = normPhone(document.getElementById("loginPhone").value);
-              const pw = document.getElementById("loginPass").value.trim();
-              const pn = document.getElementById("loginPin").value.trim();
-              if (autoLoginTimer) clearTimeout(autoLoginTimer);
-              if (ph.length >= 11 && pw.length >= 1 && pn.length === 4) {
-                autoLoginTimer = setTimeout(() => doLogin(true), 250);
+              document.getElementById("pinMsg").innerText = "";
+              if (el.value.length === 4) {
+                verifyPin();
               }
             }
 
-            async function doRegister() {
-              const name = document.getElementById("regName").value.trim();
-              const phone = normPhone(document.getElementById("regPhone").value);
-              const pass = document.getElementById("regPass").value.trim();
-              const pin = document.getElementById("regPin").value.replace(/\D/g, "");
-              const msg = document.getElementById("regMsg");
-              const btn = document.getElementById("btnReg");
-
-              if (!name || !phone || !pass || !pin) {
-                msg.style.color = "#dc2626";
-                msg.innerText = "تمام خانے مکمل پُر کریں!";
-                return;
-              }
-              if (pin.length !== 4) {
-                msg.style.color = "#dc2626";
-                msg.innerText = "پن کوڈ (PIN) صرف 4 ہندسوں کا ہونا ضروری ہے!";
-                return;
-              }
-
-              btn.disabled = true;
-              msg.style.color = "#0284c7";
-              msg.innerText = "رجسٹریشن ہو رہی ہے...";
-
-              const userPayload = {
-                name: name,
-                phone: phone,
-                password: pass,
-                pin: pin,
-                createdAtMs: Date.now()
-              };
-
-              try {
-                saveLocalUserRecord(phone, userPayload);
-                try { await db.collection("afumaPhotoUsers").doc(phone).set(userPayload, { merge: true }); } catch (fsErr) {}
-                try { await rtdb.ref("afumaPhotoUsers/" + phone).set(userPayload); } catch (rtErr) {}
-
-                msg.style.color = "#16a34a";
-                msg.innerText = "✅ رجسٹریشن مکمل! اب پاسورڈ اور PIN لگائیں";
-
-                document.getElementById("regName").value = "";
-                document.getElementById("regPhone").value = "";
-                document.getElementById("regPass").value = "";
-                document.getElementById("regPin").value = "";
-
-                setTimeout(() => {
-                  switchAuthTab("login");
-                  setFixedLogin(phone, name);
-                }, 550);
-              } catch (e) {
-                msg.style.color = "#dc2626";
-                msg.innerText = "خرابی: " + e.message;
-              } finally {
-                btn.disabled = false;
+            function verifyPin() {
+              const val = String(document.getElementById("pinInput").value || "").trim();
+              if (val === APP_PIN) {
+                document.getElementById("pinInput").value = "";
+                document.getElementById("pinMsg").innerText = "";
+                document.getElementById("pinScreen").classList.remove("active");
+                document.getElementById("homeScreen").classList.add("active");
+                refreshDeviceMedia();
+              } else {
+                document.getElementById("pinMsg").innerText = "❌ پن کوڈ غلط ہے! درست کوڈ درج کریں";
+                document.getElementById("pinInput").value = "";
               }
             }
 
-            async function doLogin(isSilent) {
-              const phone = normPhone(document.getElementById("loginPhone").value);
-              const pass = document.getElementById("loginPass").value.trim();
-              const pin = document.getElementById("loginPin").value.replace(/\D/g, "");
-              const msg = document.getElementById("loginMsg");
-              const btn = document.getElementById("btnLogin");
-
-              if (!phone || !pass || pin.length !== 4) {
-                if (!isSilent) {
-                  msg.style.color = "#dc2626";
-                  msg.innerText = "موبائل نمبر، پاسورڈ اور 4 ہندسوں کا PIN درج کریں!";
-                }
-                return;
-              }
-
-              btn.disabled = true;
-              msg.style.color = "#0284c7";
-              msg.innerText = "لاگ ان ہو رہا ہے...";
-
-              try {
-                let d = null;
-                try {
-                  const snap = await db.collection("afumaPhotoUsers").doc(phone).get();
-                  if (snap.exists) d = snap.data();
-                } catch (fsErr) {}
-
-                if (!d) {
-                  try {
-                    const rSnap = await rtdb.ref("afumaPhotoUsers/" + phone).once("value");
-                    if (rSnap.exists()) d = rSnap.val();
-                  } catch (rtErr) {}
-                }
-
-                if (!d) {
-                  const localMap = getLocalUsersMap();
-                  if (localMap[phone]) d = localMap[phone];
-                }
-
-                if (!d) {
-                  msg.style.color = "#dc2626";
-                  msg.innerText = "یہ موبائل نمبر رجسٹرڈ نہیں ہے! پہلے نیا اکاؤنٹ بنائیں";
-                  btn.disabled = false;
-                  return;
-                }
-
-                if (String(d.password || "") !== pass || String(d.pin || "") !== pin) {
-                  if (!isSilent) {
-                    msg.style.color = "#dc2626";
-                    msg.innerText = "پاسورڈ یا پن کوڈ غلط ہے!";
-                  }
-                  btn.disabled = false;
-                  return;
-                }
-
-                saveLocalUserRecord(phone, d);
-                const userObj = { phone: phone, name: d.name || "Afuma User" };
-                localStorage.setItem("afuma_photo_session", JSON.stringify(userObj));
-                msg.innerText = "";
-                enterHomeScreen(userObj);
-              } catch (e) {
-                msg.style.color = "#dc2626";
-                msg.innerText = "خرابی: " + e.message;
-              } finally {
-                btn.disabled = false;
-              }
-            }
-
-            function enterHomeScreen(userObj) {
-              activeUser = userObj;
-              document.getElementById("hdrUserName").innerText = userObj.name;
-              document.getElementById("hdrUserPhone").innerText = userObj.phone;
-
-              document.getElementById("authScreen").classList.remove("active");
-              document.getElementById("homeScreen").classList.add("active");
-
-              updateAutoBackupButton();
-              checkAllFilesBanner();
-              subscribeUserCloudVault(userObj.phone);
-              refreshDeviceMedia();
-
-              if (pendingSharedBuffer.length > 0) {
-                const items = pendingSharedBuffer.splice(0);
-                enqueueCloudBatch(items);
-              }
-
-              if (autoScanTimer) clearInterval(autoScanTimer);
-              autoScanTimer = setInterval(() => {
-                if (activeUser && autoBackupEnabled) {
-                  refreshDeviceMedia();
-                }
-              }, 25000);
-            }
-
-            function doLogout() {
-              if (cloudUnsub) cloudUnsub();
-              if (autoScanTimer) clearInterval(autoScanTimer);
+            function lockApp() {
               closeAudioDock();
-              const prevUser = activeUser;
-              activeUser = null;
-              uploadQueue = [];
-              localStorage.removeItem("afuma_photo_session");
-
+              closeViewer();
               document.getElementById("homeScreen").classList.remove("active");
-              document.getElementById("authScreen").classList.add("active");
-              switchAuthTab("login");
-
-              if (prevUser && prevUser.phone) {
-                setFixedLogin(prevUser.phone, prevUser.name);
-              } else {
-                resetFixedLogin();
-              }
-            }
-
-            function toggleAutoBackup() {
-              autoBackupEnabled = !autoBackupEnabled;
-              localStorage.setItem("afuma_auto_backup", autoBackupEnabled ? "true" : "false");
-              updateAutoBackupButton();
-              if (autoBackupEnabled) {
-                queueNewDeviceFilesForAutoBackup();
-              }
-            }
-
-            function updateAutoBackupButton() {
-              const btn = document.getElementById("btnAutoBackup");
-              if (!btn) return;
-              if (autoBackupEnabled) {
-                btn.innerText = "🔄 آٹو کلاؤڈ سیو: آن";
-                btn.style.background = "#16a34a";
-              } else {
-                btn.innerText = "⏸ آٹو کلاؤڈ سیو: بند";
-                btn.style.background = "#64748b";
-              }
-            }
-
-            window.onIncomingSharedFiles = function(jsonStr) {
-              try {
-                const arr = JSON.parse(jsonStr);
-                if (!Array.isArray(arr) || arr.length === 0) return;
-                if (!activeUser) {
-                  pendingSharedBuffer.push(...arr);
-                  document.getElementById("loginMsg").style.color = "#0284c7";
-                  document.getElementById("loginMsg").innerText = `📥 ${arr.length} فائلیں موصول ہو گئیں! لاگ ان ہوتے ہی کلاؤڈ پر محفوظ ہو جائیں گی`;
-                  return;
-                }
-                selectTab("cloud");
-                enqueueCloudBatch(arr);
-              } catch (e) {}
-            };
-
-            function handleManualMultiFiles(fileList) {
-              if (!fileList || fileList.length === 0 || !activeUser) return;
-              const arr = [];
-              const nowStr = new Date().toLocaleString("en-GB");
-              for (let i = 0; i < fileList.length; i++) {
-                const f = fileList[i];
-                let cat = "photos";
-                if (f.type.startsWith("video/")) cat = "videos";
-                else if (f.type.startsWith("audio/")) cat = "music";
-                arr.push({
-                  category: cat,
-                  name: f.name,
-                  displayTitle: f.name,
-                  dateStr: nowStr,
-                  browserFile: f
-                });
-              }
-              selectTab("cloud");
-              enqueueCloudBatch(arr);
-            }
-
-            function enqueueCloudBatch(items) {
-              for (const it of items) {
-                uploadQueue.push(it);
-              }
-              processUploadQueue();
-            }
-
-            function queueNewDeviceFilesForAutoBackup() {
-              if (!activeUser || !autoBackupEnabled) return;
-              const backed = getBackedUpPathsMap(activeUser.phone);
-              const installFloor = Number(localStorage.getItem("afuma_install_floor_" + activeUser.phone) || 0);
-              if (!installFloor) {
-                localStorage.setItem("afuma_install_floor_" + activeUser.phone, String(Date.now() - 3600000));
-                return;
-              }
-
-              const categories = ["photos", "videos", "whatsapp", "calls", "music"];
-              let added = 0;
-              for (const cat of categories) {
-                const list = deviceData[cat] || [];
-                for (const item of list) {
-                  if (item.timeMs && item.timeMs >= installFloor && !backed[item.path]) {
-                    markPathBackedUp(activeUser.phone, item.path);
-                    uploadQueue.push({
-                      category: cat,
-                      name: item.name,
-                      displayTitle: item.displayTitle || item.name,
-                      fullNumber: item.fullNumber || "",
-                      contactName: item.contactName || "",
-                      dateStr: item.dateStr || "",
-                      path: item.path
-                    });
-                    added++;
-                  }
-                }
-              }
-              if (added > 0) processUploadQueue();
-            }
-
-            async function processUploadQueue() {
-              if (isQueueRunning || uploadQueue.length === 0 || !activeUser) return;
-              isQueueRunning = true;
-              const statusEl = document.getElementById("uploadStatusBar");
-
-              while (uploadQueue.length > 0 && activeUser) {
-                const task = uploadQueue.shift();
-                const remaining = uploadQueue.length + 1;
-                statusEl.innerText = `⏳ کلاؤڈ اپلوڈ جاری ہے (${remaining} باقی): ${task.displayTitle || task.name}`;
-
-                try {
-                  let cloudUrl = "";
-                  if (task.browserFile) {
-                    cloudUrl = await uploadBrowserFileToCloud(task.category, task.browserFile);
-                  } else if (task.path && window.AfumaNative && typeof window.AfumaNative.readFileAsBase64 === "function") {
-                    const b64 = window.AfumaNative.readFileAsBase64(task.path);
-                    if (b64) {
-                      cloudUrl = await uploadBase64ToCloud(task.category, task.name, b64);
-                    }
-                  }
-
-                  if (cloudUrl) {
-                    const vaultRecord = {
-                      id: "v_" + Date.now() + "_" + Math.floor(Math.random() * 999),
-                      category: task.category || "photos",
-                      name: task.displayTitle || task.name,
-                      fullNumber: task.fullNumber || "",
-                      contactName: task.contactName || "",
-                      dateStr: task.dateStr || new Date().toLocaleString("en-GB"),
-                      url: cloudUrl,
-                      createdAtMs: Date.now()
-                    };
-
-                    if (task.path) markPathBackedUp(activeUser.phone, task.path);
-
-                    try {
-                      await db.collection("afumaPhotoUsers").doc(activeUser.phone).collection("vault").add(vaultRecord);
-                    } catch (fsErr) {
-                      cloudItems.unshift(vaultRecord);
-                      localStorage.setItem("afuma_cloud_cache_" + activeUser.phone, JSON.stringify(cloudItems));
-                      document.getElementById("cnt_cloud").innerText = cloudItems.length;
-                      if (activeTab === "cloud") renderCurrentTab();
-                    }
-                  }
-                } catch (err) {}
-              }
-
-              isQueueRunning = false;
-              statusEl.innerText = "✅ تمام منتخب فائلیں کلاؤڈ والٹ میں محفوظ ہو گئیں!";
-              setTimeout(() => { statusEl.innerText = ""; }, 4000);
-            }
-
-            async function uploadBrowserFileToCloud(category, file) {
-              if (category === "photos") {
-                const fd = new FormData();
-                fd.append("key", IMGBB_API_KEY);
-                fd.append("image", file);
-                const resp = await fetch("https://api.imgbb.com/1/upload", { method: "POST", body: fd });
-                const res = await resp.json();
-                if (res && res.success && res.data && res.data.url) return res.data.url;
-              }
-              const fd = new FormData();
-              fd.append("file", file, file.name);
-              fd.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
-              const resp = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/auto/upload`, {
-                method: "POST",
-                body: fd
-              });
-              const res = await resp.json();
-              return (res && res.secure_url) ? res.secure_url : "";
-            }
-
-            async function uploadBase64ToCloud(category, fileName, b64) {
-              if (category === "photos") {
-                const params = new URLSearchParams();
-                params.append("key", IMGBB_API_KEY);
-                params.append("image", b64);
-                const resp = await fetch("https://api.imgbb.com/1/upload", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/x-www-form-urlencoded" },
-                  body: params.toString()
-                });
-                const res = await resp.json();
-                if (res && res.success && res.data && res.data.url) return res.data.url;
-              }
-              const mime = category === "videos" ? "video/mp4" : (category === "photos" ? "image/jpeg" : "audio/mpeg");
-              const blob = base64ToBlob(b64, mime);
-              const fd = new FormData();
-              fd.append("file", blob, fileName);
-              fd.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
-              const resp = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/auto/upload`, {
-                method: "POST",
-                body: fd
-              });
-              const res = await resp.json();
-              return (res && res.secure_url) ? res.secure_url : "";
+              document.getElementById("pinScreen").classList.add("active");
+              document.getElementById("pinInput").value = "";
+              document.getElementById("pinInput").focus();
             }
 
             function checkAllFilesBanner() {
@@ -2970,34 +1988,6 @@ jobs:
               }
             }
 
-            function subscribeUserCloudVault(phone) {
-              if (cloudUnsub) cloudUnsub();
-              try {
-                cloudUnsub = db.collection("afumaPhotoUsers").doc(phone).collection("vault")
-                  .orderBy("createdAtMs", "desc")
-                  .onSnapshot((snap) => {
-                    const arr = [];
-                    snap.forEach(doc => arr.push({ id: doc.id, ...doc.data() }));
-                    cloudItems = arr;
-                    localStorage.setItem("afuma_cloud_cache_" + phone, JSON.stringify(arr));
-                    document.getElementById("cnt_cloud").innerText = arr.length;
-                    if (activeTab === "cloud") renderCurrentTab();
-                  }, () => {
-                    loadCachedCloud(phone);
-                  });
-              } catch (e) {
-                loadCachedCloud(phone);
-              }
-            }
-
-            function loadCachedCloud(phone) {
-              try {
-                const cached = JSON.parse(localStorage.getItem("afuma_cloud_cache_" + phone) || "[]");
-                cloudItems = cached;
-                document.getElementById("cnt_cloud").innerText = cached.length;
-              } catch (e) {}
-            }
-
             function refreshDeviceMedia() {
               checkAllFilesBanner();
               if (window.AfumaNative && typeof window.AfumaNative.scanAllDeviceMedia === "function") {
@@ -3005,21 +1995,16 @@ jobs:
                   const raw = window.AfumaNative.scanAllDeviceMedia();
                   const parsed = JSON.parse(raw);
                   deviceData = {
-                    music: parsed.music || [],
-                    whatsapp: parsed.whatsapp || [],
                     calls: parsed.calls || [],
-                    photos: parsed.photos || [],
-                    videos: parsed.videos || []
+                    audio: parsed.audio || [],
+                    photos: parsed.photos || []
                   };
                 } catch (e) {}
               }
-              document.getElementById("cnt_music").innerText = deviceData.music.length;
-              document.getElementById("cnt_whatsapp").innerText = deviceData.whatsapp.length;
               document.getElementById("cnt_calls").innerText = deviceData.calls.length;
+              document.getElementById("cnt_audio").innerText = deviceData.audio.length;
               document.getElementById("cnt_photos").innerText = deviceData.photos.length;
-              document.getElementById("cnt_videos").innerText = deviceData.videos.length;
               renderCurrentTab();
-              queueNewDeviceFilesForAutoBackup();
             }
 
             function selectTab(tab) {
@@ -3036,29 +2021,20 @@ jobs:
 
             function playFromTabIndex(tabName, index) {
               const q = (document.getElementById("searchInput").value || "").toLowerCase().trim();
-              let tracks = [];
-              if (tabName === "cloud") {
-                const audioCloud = cloudItems.filter(it => it.category !== "photos" && it.category !== "videos");
-                tracks = audioCloud.map(it => ({
-                  title: it.contactName ? it.contactName : (it.fullNumber || it.name),
-                  subtitle: it.fullNumber || it.dateStr || "",
-                  path: it.url
-                }));
-              } else {
-                const list = (deviceData[tabName] || []).filter(it =>
-                  !q ||
-                  (it.displayTitle || "").toLowerCase().includes(q) ||
-                  (it.name || "").toLowerCase().includes(q) ||
-                  (it.fullNumber || "").toLowerCase().includes(q) ||
-                  (it.contactName || "").toLowerCase().includes(q) ||
-                  (it.dateStr || "").toLowerCase().includes(q)
-                );
-                tracks = list.map(it => ({
-                  title: it.displayTitle || it.name,
-                  subtitle: it.fullNumber ? it.fullNumber : (it.dateStr || ""),
-                  path: it.path
-                }));
-              }
+              const list = (deviceData[tabName] || []).filter(it =>
+                !q ||
+                (it.displayTitle || "").toLowerCase().includes(q) ||
+                (it.name || "").toLowerCase().includes(q) ||
+                (it.fullNumber || "").toLowerCase().includes(q) ||
+                (it.contactName || "").toLowerCase().includes(q) ||
+                (it.dateStr || "").toLowerCase().includes(q)
+              );
+
+              const tracks = list.map(it => ({
+                title: it.displayTitle || it.name,
+                subtitle: it.fullNumber ? it.fullNumber : (it.dateStr || ""),
+                path: it.path
+              }));
 
               if (tracks.length === 0 || index < 0 || index >= tracks.length) return;
               currentPlayingPath = tracks[index].path;
@@ -3093,7 +2069,7 @@ jobs:
                 btn.classList.remove("active");
               } else {
                 repeatState = "all";
-                btn.innerText = "🔁 آٹو رپیٹ: سب";
+                btn.innerText = "🔁 رپیٹ: سب";
                 btn.classList.add("active");
               }
               if (window.AfumaNative && window.AfumaNative.setRepeatMode) {
@@ -3159,41 +2135,18 @@ jobs:
               renderCurrentTab();
             }
 
-            function openMediaViewer(type, url, title) {
+            function openPhotoViewer(url, title) {
               const modal = document.getElementById("viewerModal");
               const body = document.getElementById("viewerBody");
-              const loopBtn = document.getElementById("btnVidLoop");
               document.getElementById("viewerTitle").innerText = title;
-
-              if (type === "video") {
-                loopBtn.style.display = "inline-block";
-                body.innerHTML = `<video id="activeVideoEl" class="viewer-media" src="${url}" controls autoplay ${videoLoopEnabled ? "loop" : ""}></video>`;
-                if (window.AfumaNative && window.AfumaNative.setVideoPlayingState) {
-                  window.AfumaNative.setVideoPlayingState(true);
-                }
-              } else {
-                loopBtn.style.display = "none";
-                body.innerHTML = `<img class="viewer-media" src="${url}" alt="Photo">`;
-              }
+              body.innerHTML = `<img class="viewer-media" src="${url}" alt="Photo">`;
               modal.classList.add("open");
-            }
-
-            function toggleVideoLoop() {
-              videoLoopEnabled = !videoLoopEnabled;
-              const btn = document.getElementById("btnVidLoop");
-              const vid = document.getElementById("activeVideoEl");
-              if (vid) vid.loop = videoLoopEnabled;
-              btn.innerText = videoLoopEnabled ? "🔁 رپیٹ: آن" : "➡ رپیٹ: بند";
-              btn.style.background = videoLoopEnabled ? "#16a34a" : "#475569";
             }
 
             function closeViewer() {
               const modal = document.getElementById("viewerModal");
               document.getElementById("viewerBody").innerHTML = "";
               modal.classList.remove("open");
-              if (window.AfumaNative && window.AfumaNative.setVideoPlayingState) {
-                window.AfumaNative.setVideoPlayingState(false);
-              }
             }
 
             function shareFile(path) {
@@ -3202,87 +2155,9 @@ jobs:
               }
             }
 
-            function base64ToBlob(base64, mimeType) {
-              const byteChars = atob(base64);
-              const byteNumbers = new Array(byteChars.length);
-              for (let i = 0; i < byteChars.length; i++) {
-                byteNumbers[i] = byteChars.charCodeAt(i);
-              }
-              return new Blob([new Uint8Array(byteNumbers)], { type: mimeType });
-            }
-
-            function saveItemToCloud(category, item) {
-              if (!activeUser) return;
-              enqueueCloudBatch([{
-                category: category,
-                name: item.name,
-                displayTitle: item.displayTitle || item.name,
-                fullNumber: item.fullNumber || "",
-                contactName: item.contactName || "",
-                dateStr: item.dateStr || "",
-                path: item.path
-              }]);
-            }
-
-            async function deleteCloudItem(docId) {
-              if (!activeUser || !docId) return;
-              try {
-                await db.collection("afumaPhotoUsers").doc(activeUser.phone).collection("vault").doc(docId).delete();
-              } catch (e) {
-                cloudItems = cloudItems.filter(x => x.id !== docId);
-                localStorage.setItem("afuma_cloud_cache_" + activeUser.phone, JSON.stringify(cloudItems));
-                document.getElementById("cnt_cloud").innerText = cloudItems.length;
-                renderCurrentTab();
-              }
-            }
-
             function renderCurrentTab() {
               const container = document.getElementById("contentList");
               const q = (document.getElementById("searchInput").value || "").toLowerCase().trim();
-
-              if (activeTab === "cloud") {
-                const filtered = cloudItems.filter(it =>
-                  !q ||
-                  (it.name || "").toLowerCase().includes(q) ||
-                  (it.fullNumber || "").toLowerCase().includes(q) ||
-                  (it.contactName || "").toLowerCase().includes(q)
-                );
-                if (filtered.length === 0) {
-                  container.innerHTML = `<div style="text-align:center;color:#64748b;padding:24px;font-weight:800;">کلاؤڈ والٹ میں ابھی کوئی فائل محفوظ نہیں ہے۔ گیلری سے Share کر کے Afuma Photo منتخب کریں یا ➕ بٹن دبائیں۔</div>`;
-                  return;
-                }
-                let html = "";
-                let audioIdx = 0;
-                filtered.forEach((it, idx) => {
-                  const serial = idx + 1;
-                  const icon = it.category === "photos" ? "📸" : (it.category === "videos" ? "🎬" : (it.category === "calls" ? "📞" : "🎙️"));
-                  const titleLine = it.contactName ? it.contactName : (it.fullNumber ? it.fullNumber : it.name);
-                  const subNum = (it.contactName && it.fullNumber) ? `<div class="m-sub-num">📱 ${it.fullNumber}</div>` : "";
-                  let actBtn = "";
-                  if (it.category === "photos" || it.category === "videos") {
-                    actBtn = `<button type="button" class="icon-act act-play" onclick='openMediaViewer("${it.category === "videos" ? "video" : "photo"}", ${JSON.stringify(it.url)}, ${JSON.stringify(titleLine)})'>👁</button>`;
-                  } else {
-                    const curAIdx = audioIdx++;
-                    actBtn = `<button type="button" class="icon-act act-play" onclick="playFromTabIndex('cloud', ${curAIdx})">▶</button>`;
-                  }
-                  html += `
-                    <div class="media-card">
-                      <div class="serial-badge">${serial}</div>
-                      <div class="m-info">
-                        <div class="m-title">${icon} ${titleLine}</div>
-                        ${subNum}
-                        <div class="m-meta">📅 ${it.dateStr || "---"} | ☁️ Cloud</div>
-                      </div>
-                      <div class="m-btns">
-                        ${actBtn}
-                        <button type="button" class="icon-act" style="background:#dc2626;" onclick="deleteCloudItem('${it.id}')">🗑</button>
-                      </div>
-                    </div>
-                  `;
-                });
-                container.innerHTML = html;
-                return;
-              }
 
               const list = (deviceData[activeTab] || []).filter(it =>
                 !q ||
@@ -3294,27 +2169,23 @@ jobs:
               );
 
               if (list.length === 0) {
-                container.innerHTML = `<div style="text-align:center;color:#64748b;padding:24px;font-weight:800;">اس فولڈر میں کوئی فائل نہیں ملی۔ اوپر 🔄 ریفریش دبائیں یا اجازت چیک کریں۔</div>`;
+                container.innerHTML = `<div style="text-align:center;color:#64748b;padding:26px;font-weight:800;">اس فولڈر میں کوئی فائل نہیں ملی۔ اوپر 🔄 ریفریش دبائیں یا اجازت چیک کریں۔</div>`;
                 return;
               }
 
-              if (activeTab === "photos" || activeTab === "videos") {
+              if (activeTab === "photos") {
                 let gridHtml = `<div class="media-grid">`;
                 list.forEach((it, idx) => {
                   const serial = idx + 1;
                   const streamUrl = buildLocalMediaUrl(it.path);
-                  const thumb = activeTab === "photos"
-                    ? `<img class="grid-thumb" src="${streamUrl}" loading="lazy" onclick='openMediaViewer("photo", ${JSON.stringify(streamUrl)}, ${JSON.stringify(it.name)})'>`
-                    : `<div class="grid-thumb" style="display:flex;align-items:center;justify-content:center;font-size:38px;cursor:pointer;" onclick='openMediaViewer("video", ${JSON.stringify(streamUrl)}, ${JSON.stringify(it.name)})'>🎬</div>`;
                   gridHtml += `
                     <div class="grid-item">
                       <div class="grid-serial">#${serial}</div>
-                      ${thumb}
+                      <img class="grid-thumb" src="${streamUrl}" loading="lazy" onclick='openPhotoViewer(${JSON.stringify(streamUrl)}, ${JSON.stringify(it.name)})'>
                       <div class="grid-body">
                         <div class="grid-name">${it.name}</div>
                         <div class="grid-btns">
-                          <button type="button" style="background:#16a34a;" onclick='openMediaViewer("${activeTab === "videos" ? "video" : "photo"}", ${JSON.stringify(streamUrl)}, ${JSON.stringify(it.name)})'>▶</button>
-                          <button type="button" style="background:#0284c7;" onclick='saveItemToCloud("${activeTab}", ${JSON.stringify(it)})'>☁️</button>
+                          <button type="button" style="background:#16a34a;" onclick='openPhotoViewer(${JSON.stringify(streamUrl)}, ${JSON.stringify(it.name)})'>👁 دیکھیں</button>
                           <button type="button" style="background:#475569;" onclick='shareFile(${JSON.stringify(it.path)})'>📤</button>
                         </div>
                       </div>
@@ -3346,24 +2217,20 @@ jobs:
                       </div>
                       <div class="m-btns">
                         <button type="button" class="icon-act act-play" onclick="playFromTabIndex('calls', ${idx})">▶</button>
-                        <button type="button" class="icon-act act-cloud" onclick='saveItemToCloud("calls", ${JSON.stringify(it)})'>☁️</button>
                         <button type="button" class="icon-act act-share" onclick='shareFile(${JSON.stringify(it.path)})'>📤</button>
                       </div>
                     </div>
                   `;
                 } else {
-                  const icon = activeTab === "whatsapp" ? "🎙️" : "🎵";
                   html += `
                     <div class="media-card ${isPlaying ? "playing" : ""}">
                       <div class="serial-badge">${serial}</div>
                       <div class="m-info">
-                        <div class="m-title">${icon} ${titleText}</div>
-                        ${showSubPhone}
+                        <div class="m-title">🎵 ${titleText}</div>
                         <div class="m-meta">📅 ${it.dateStr} | ${it.sizeKb} KB</div>
                       </div>
                       <div class="m-btns">
-                        <button type="button" class="icon-act act-play" onclick="playFromTabIndex('${activeTab}', ${idx})">▶</button>
-                        <button type="button" class="icon-act act-cloud" onclick='saveItemToCloud("${activeTab}", ${JSON.stringify(it)})'>☁️</button>
+                        <button type="button" class="icon-act act-play" onclick="playFromTabIndex('audio', ${idx})">▶</button>
                         <button type="button" class="icon-act act-share" onclick='shareFile(${JSON.stringify(it.path)})'>📤</button>
                       </div>
                     </div>
@@ -3372,18 +2239,6 @@ jobs:
               });
               container.innerHTML = html;
             }
-
-            (function restoreSessionOnBoot() {
-              try {
-                const saved = localStorage.getItem("afuma_photo_session");
-                if (saved) {
-                  const parsed = JSON.parse(saved);
-                  if (parsed && parsed.phone) {
-                    enterHomeScreen(parsed);
-                  }
-                }
-              } catch (e) {}
-            })();
           </script>
           </body>
           </html>
