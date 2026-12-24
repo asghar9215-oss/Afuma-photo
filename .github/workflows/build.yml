@@ -78,7 +78,7 @@ jobs:
               round_img.save(f"app/src/main/res/{folder}/ic_launcher_round.png", "PNG")
           PYEOF
 
-      - name: Generate Non-Blocking Fast Afuma Photo Project
+      - name: Generate Afuma Photo Project with Exact Playback & Safe Delete
         run: |
           PKG="com.afuma.photo"
           PKG_PATH="app/src/main/java/com/afuma/photo"
@@ -132,8 +132,8 @@ jobs:
                   applicationId "com.afuma.photo"
                   minSdk 24
                   targetSdk 34
-                  versionCode 5
-                  versionName "2.1"
+                  versionCode 6
+                  versionName "2.2"
               }
 
               buildTypes {
@@ -390,7 +390,8 @@ jobs:
                       if (ACTION_PLAY_LIST.equals(action)) {
                           String jsonList = intent.getStringExtra("listJson");
                           int idx = intent.getIntExtra("index", 0);
-                          loadPlaylistAndPlay(jsonList, idx);
+                          String targetPath = intent.getStringExtra("targetPath");
+                          loadPlaylistAndPlay(jsonList, idx, targetPath);
                       } else if (ACTION_TOGGLE.equals(action)) {
                           togglePlayPause();
                       } else if (ACTION_NEXT.equals(action)) {
@@ -412,7 +413,7 @@ jobs:
                   return START_STICKY;
               }
 
-              private void loadPlaylistAndPlay(String jsonList, int index) {
+              private void loadPlaylistAndPlay(String jsonList, int index, String targetPath) {
                   try {
                       if (jsonList != null && !jsonList.isEmpty()) {
                           JSONArray arr = new JSONArray(jsonList);
@@ -427,8 +428,17 @@ jobs:
                           }
                           playlist = newList;
                       }
-                      if (index >= 0 && index < playlist.size()) {
-                          currentIndex = index;
+                      int resolvedIndex = index;
+                      if (targetPath != null && !targetPath.isEmpty()) {
+                          for (int i = 0; i < playlist.size(); i++) {
+                              if (targetPath.equals(playlist.get(i).pathOrUrl)) {
+                                  resolvedIndex = i;
+                                  break;
+                              }
+                          }
+                      }
+                      if (resolvedIndex >= 0 && resolvedIndex < playlist.size()) {
+                          currentIndex = resolvedIndex;
                           playCurrentTrack();
                       }
                   } catch (Exception ignored) {}
@@ -703,7 +713,7 @@ jobs:
           }
           EOF
 
-          # 8. MainActivity.java (100% Background Thread Scanning - Zero UI Freeze!)
+          # 8. MainActivity.java (Exact Path Playback + Safe File Deletion + MediaStore Cleanup)
           cat << 'EOF' > "$PKG_PATH/MainActivity.java"
           package com.afuma.photo;
 
@@ -713,6 +723,7 @@ jobs:
           import android.database.Cursor;
           import android.graphics.Bitmap;
           import android.graphics.BitmapFactory;
+          import android.media.MediaScannerConnection;
           import android.net.Uri;
           import android.os.Build;
           import android.os.Bundle;
@@ -902,6 +913,7 @@ jobs:
                       perms.add(Manifest.permission.POST_NOTIFICATIONS);
                   } else {
                       perms.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+                      perms.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
                   }
                   perms.add(Manifest.permission.READ_CALL_LOG);
                   perms.add(Manifest.permission.READ_CONTACTS);
@@ -937,12 +949,53 @@ jobs:
               public class AfumaNativeBridge {
 
                   @JavascriptInterface
-                  public void playPlaylistAt(String listJson, int index) {
+                  public void playPlaylistAt(String listJson, int index, String targetPath) {
                       Intent i = new Intent(MainActivity.this, MediaPlaybackService.class);
                       i.setAction(MediaPlaybackService.ACTION_PLAY_LIST);
                       i.putExtra("listJson", listJson);
                       i.putExtra("index", index);
+                      i.putExtra("targetPath", targetPath);
                       ContextCompat.startForegroundService(MainActivity.this, i);
+                  }
+
+                  @JavascriptInterface
+                  public boolean deleteLocalFile(String filePath) {
+                      try {
+                          if (filePath == null || filePath.isEmpty()) return false;
+                          File f = new File(filePath);
+                          boolean deleted = false;
+                          if (f.exists()) {
+                              deleted = f.delete();
+                          }
+                          if (!deleted) {
+                              int rowsAudio = getContentResolver().delete(
+                                  MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                                  MediaStore.Audio.Media.DATA + "=?",
+                                  new String[]{ filePath }
+                              );
+                              int rowsImg = getContentResolver().delete(
+                                  MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                  MediaStore.Images.Media.DATA + "=?",
+                                  new String[]{ filePath }
+                              );
+                              deleted = (rowsAudio > 0 || rowsImg > 0 || !f.exists());
+                          } else {
+                              getContentResolver().delete(
+                                  MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                                  MediaStore.Audio.Media.DATA + "=?",
+                                  new String[]{ filePath }
+                              );
+                              getContentResolver().delete(
+                                  MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                  MediaStore.Images.Media.DATA + "=?",
+                                  new String[]{ filePath }
+                              );
+                              MediaScannerConnection.scanFile(MainActivity.this, new String[]{ filePath }, null, null);
+                          }
+                          return deleted;
+                      } catch (Exception e) {
+                          return false;
+                      }
                   }
 
                   @JavascriptInterface
@@ -1290,7 +1343,8 @@ jobs:
                                   long modMs = c.getLong(2) * 1000L;
                                   long size = c.getLong(3);
                                   if (path == null || seenPhotoPaths.contains(path)) continue;
-                                  if (size < 2048) continue;
+                                  File f = new File(path);
+                                  if (!f.exists() || size < 2048) continue;
                                   seenPhotoPaths.add(path);
                                   JSONObject obj = new JSONObject();
                                   obj.put("name", name != null ? name : "Photo");
@@ -1443,7 +1497,7 @@ jobs:
           }
           EOF
 
-          # 9. Clean Lightweight index.html (Instant Unlock + Non-Blocking Render + Fast Thumbnails)
+          # 9. Clean Lightweight index.html (Exact File Playback + Delete Confirmation Dialog)
           cat << 'EOF' > app/src/main/assets/index.html
           <!DOCTYPE html>
           <html lang="ur" dir="rtl">
@@ -1680,7 +1734,7 @@ jobs:
               display: flex;
               justify-content: space-between;
               align-items: center;
-              gap: 8px;
+              gap: 7px;
             }
             .media-card.playing {
               border-color: #16a34a;
@@ -1688,14 +1742,14 @@ jobs:
               background: #f0fdf4;
             }
             .serial-badge {
-              min-width: 30px;
-              height: 30px;
-              padding: 0 6px;
+              min-width: 28px;
+              height: 28px;
+              padding: 0 5px;
               border-radius: 8px;
               background: #e0f2fe;
               border: 1.5px solid #0284c7;
               color: #003566;
-              font-size: 12px;
+              font-size: 11.5px;
               font-weight: 900;
               display: flex;
               align-items: center;
@@ -1704,7 +1758,7 @@ jobs:
             }
             .m-info { min-width: 0; flex: 1; }
             .m-title {
-              font-size: 14.5px;
+              font-size: 14px;
               font-weight: 900;
               color: #0f172a;
               white-space: nowrap;
@@ -1712,7 +1766,7 @@ jobs:
               text-overflow: ellipsis;
             }
             .m-sub-num {
-              font-size: 12.5px;
+              font-size: 12px;
               font-weight: 800;
               color: #0284c7;
               direction: ltr;
@@ -1720,16 +1774,16 @@ jobs:
               margin-top: 1px;
             }
             .m-meta {
-              font-size: 11px;
+              font-size: 10.5px;
               color: #475569;
               font-weight: 700;
               margin-top: 2px;
             }
-            .m-btns { display: flex; gap: 6px; flex-shrink: 0; }
+            .m-btns { display: flex; gap: 5px; flex-shrink: 0; }
             .icon-act {
               border: none;
               border-radius: 9px;
-              padding: 8px 11px;
+              padding: 8px 10px;
               font-size: 13px;
               font-weight: 900;
               color: #fff;
@@ -1737,6 +1791,7 @@ jobs:
             }
             .act-play { background: #16a34a; }
             .act-share { background: #475569; }
+            .act-del { background: #dc2626; }
 
             .media-grid {
               display: grid;
@@ -1781,11 +1836,11 @@ jobs:
               text-overflow: ellipsis;
               margin-bottom: 5px;
             }
-            .grid-btns { display: flex; gap: 5px; }
+            .grid-btns { display: flex; gap: 4px; }
             .grid-btns button {
               flex: 1;
-              padding: 6px;
-              font-size: 12px;
+              padding: 6px 4px;
+              font-size: 11.5px;
               border: none;
               border-radius: 7px;
               color: #fff;
@@ -1916,6 +1971,83 @@ jobs:
               border: 2px solid #38bdf8;
               background: #000;
             }
+
+            /* Delete Confirmation Modal */
+            .confirm-overlay {
+              position: fixed;
+              inset: 0;
+              background: rgba(15, 23, 42, 0.72);
+              z-index: 60;
+              display: none;
+              justify-content: center;
+              align-items: center;
+              padding: 18px;
+            }
+            .confirm-overlay.open { display: flex; }
+            .confirm-box {
+              width: 100%;
+              max-width: 360px;
+              background: #ffffff;
+              border: 2.5px solid #dc2626;
+              border-radius: 20px;
+              padding: 22px 18px;
+              text-align: center;
+              box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+            }
+            .confirm-icon {
+              font-size: 38px;
+              margin-bottom: 8px;
+            }
+            .confirm-title {
+              font-size: 18px;
+              font-weight: 900;
+              color: #991b1b;
+              margin-bottom: 8px;
+            }
+            .confirm-text {
+              font-size: 13.5px;
+              font-weight: 700;
+              color: #334155;
+              margin-bottom: 6px;
+              line-height: 1.5;
+            }
+            .confirm-filename {
+              font-size: 12.5px;
+              font-weight: 900;
+              color: #003566;
+              background: #f1f5f9;
+              padding: 7px 10px;
+              border-radius: 10px;
+              margin-bottom: 16px;
+              word-break: break-all;
+            }
+            .confirm-btns {
+              display: grid;
+              grid-template-columns: 1fr 1fr;
+              gap: 10px;
+            }
+            .btn-confirm-cancel {
+              background: #64748b;
+              color: #ffffff;
+              border: none;
+              border-radius: 12px;
+              padding: 12px;
+              font-size: 14px;
+              font-weight: 900;
+              cursor: pointer;
+              font-family: inherit;
+            }
+            .btn-confirm-ok {
+              background: #dc2626;
+              color: #ffffff;
+              border: none;
+              border-radius: 12px;
+              padding: 12px;
+              font-size: 14px;
+              font-weight: 900;
+              cursor: pointer;
+              font-family: inherit;
+            }
           </style>
           </head>
           <body>
@@ -1948,7 +2080,7 @@ jobs:
             </div>
 
             <div id="allFilesBanner" class="perm-banner" style="display:none;">
-              <span>تمام کال ریکارڈنگز اور فائلیں دیکھنے کے لیے All Files اجازت دیں</span>
+              <span>تمام کال ریکارڈنگز اور فائلیں دیکھنے یا ڈیلیٹ کرنے کے لیے All Files اجازت دیں</span>
               <button type="button" class="btn-grant" onclick="grantAllFiles()">اجازت دیں</button>
             </div>
 
@@ -1994,6 +2126,19 @@ jobs:
             <div id="viewerBody" style="width:100%;text-align:center;"></div>
           </div>
 
+          <div class="confirm-overlay" id="deleteConfirmModal">
+            <div class="confirm-box">
+              <div class="confirm-icon">🗑️</div>
+              <div class="confirm-title">فائل ڈیلیٹ کریں؟</div>
+              <div class="confirm-text">کیا آپ واقعی اس فائل کو ہمیشہ کے لیے ڈیلیٹ کرنا چاہتے ہیں؟</div>
+              <div class="confirm-filename" id="deleteTargetName">---</div>
+              <div class="confirm-btns">
+                <button type="button" class="btn-confirm-cancel" onclick="cancelDelete()">Cancel (کینسل)</button>
+                <button type="button" class="btn-confirm-ok" onclick="confirmDeleteNow()">OK (ڈیلیٹ کریں)</button>
+              </div>
+            </div>
+          </div>
+
           <script>
             const APP_PIN = "0346";
             let activeTab = "calls";
@@ -2003,6 +2148,7 @@ jobs:
             let repeatState = "all";
             let isUnlocked = false;
             let visibleLimit = 60;
+            let pendingDeletePath = "";
 
             function handlePinTyping(el) {
               el.value = String(el.value || "").replace(/\D/g, "").slice(0, 4);
@@ -2032,6 +2178,7 @@ jobs:
               isUnlocked = false;
               closeAudioDock();
               closeViewer();
+              cancelDelete();
               document.getElementById("homeScreen").classList.remove("active");
               document.getElementById("pinScreen").classList.add("active");
               document.getElementById("pinInput").value = "";
@@ -2059,6 +2206,12 @@ jobs:
               }
             }
 
+            function updateTabCounters() {
+              document.getElementById("cnt_calls").innerText = deviceData.calls.length;
+              document.getElementById("cnt_audio").innerText = deviceData.audio.length;
+              document.getElementById("cnt_photos").innerText = deviceData.photos.length;
+            }
+
             window.onDeviceScanComplete = function(jsonStr) {
               try {
                 const parsed = JSON.parse(jsonStr);
@@ -2068,9 +2221,7 @@ jobs:
                   photos: parsed.photos || []
                 };
               } catch (e) {}
-              document.getElementById("cnt_calls").innerText = deviceData.calls.length;
-              document.getElementById("cnt_audio").innerText = deviceData.audio.length;
-              document.getElementById("cnt_photos").innerText = deviceData.photos.length;
+              updateTabCounters();
               if (isUnlocked) {
                 resetAndRender();
               }
@@ -2103,9 +2254,9 @@ jobs:
               return "https://localmedia.afuma/stream?path=" + encodeURIComponent(path);
             }
 
-            function playFromTabIndex(tabName, index) {
+            function getFilteredList(tabName) {
               const q = (document.getElementById("searchInput").value || "").toLowerCase().trim();
-              const list = (deviceData[tabName] || []).filter(it =>
+              return (deviceData[tabName] || []).filter(it =>
                 !q ||
                 (it.displayTitle || "").toLowerCase().includes(q) ||
                 (it.name || "").toLowerCase().includes(q) ||
@@ -2113,22 +2264,70 @@ jobs:
                 (it.contactName || "").toLowerCase().includes(q) ||
                 (it.dateStr || "").toLowerCase().includes(q)
               );
+            }
 
-              const tracks = list.slice(0, 250).map(it => ({
+            function playExactFile(tabName, targetPath) {
+              const list = getFilteredList(tabName);
+              const exactIdx = list.findIndex(it => it.path === targetPath);
+              if (exactIdx < 0) return;
+
+              const start = Math.max(0, exactIdx - 50);
+              const end = Math.min(list.length, exactIdx + 150);
+              const windowList = list.slice(start, end);
+              const relativeIdx = exactIdx - start;
+
+              const tracks = windowList.map(it => ({
                 title: it.displayTitle || it.name,
                 subtitle: it.fullNumber ? it.fullNumber : (it.dateStr || ""),
                 path: it.path
               }));
 
-              if (tracks.length === 0 || index < 0 || index >= tracks.length) return;
-              currentPlayingPath = tracks[index].path;
-              document.getElementById("nowPlayingTitle").innerText = "▶ " + tracks[index].title;
+              currentPlayingPath = targetPath;
+              document.getElementById("nowPlayingTitle").innerText = "▶ " + tracks[relativeIdx].title;
               document.getElementById("playerDock").classList.add("visible");
 
               if (window.AfumaNative && typeof window.AfumaNative.playPlaylistAt === "function") {
-                window.AfumaNative.playPlaylistAt(JSON.stringify(tracks), index);
+                window.AfumaNative.playPlaylistAt(JSON.stringify(tracks), relativeIdx, targetPath);
               }
               renderCurrentTab();
+            }
+
+            function askDeleteFile(filePath, displayTitle) {
+              pendingDeletePath = filePath;
+              document.getElementById("deleteTargetName").innerText = displayTitle || filePath;
+              document.getElementById("deleteConfirmModal").classList.add("open");
+            }
+
+            function cancelDelete() {
+              pendingDeletePath = "";
+              document.getElementById("deleteConfirmModal").classList.remove("open");
+            }
+
+            function confirmDeleteNow() {
+              const target = pendingDeletePath;
+              document.getElementById("deleteConfirmModal").classList.remove("open");
+              pendingDeletePath = "";
+              if (!target) return;
+
+              if (currentPlayingPath === target) {
+                closeAudioDock();
+              }
+
+              let ok = false;
+              if (window.AfumaNative && typeof window.AfumaNative.deleteLocalFile === "function") {
+                ok = window.AfumaNative.deleteLocalFile(target);
+              }
+
+              if (ok) {
+                deviceData.calls = deviceData.calls.filter(it => it.path !== target);
+                deviceData.audio = deviceData.audio.filter(it => it.path !== target);
+                deviceData.photos = deviceData.photos.filter(it => it.path !== target);
+                updateTabCounters();
+                renderCurrentTab();
+              } else {
+                alert("فائل ڈیلیٹ نہیں ہو سکی! اوپر All Files اجازت دیں اور دوبارہ کوشش کریں۔");
+                checkAllFilesBanner();
+              }
             }
 
             function nativeTogglePlay() {
@@ -2241,16 +2440,7 @@ jobs:
 
             function renderCurrentTab() {
               const container = document.getElementById("contentList");
-              const q = (document.getElementById("searchInput").value || "").toLowerCase().trim();
-
-              const fullFiltered = (deviceData[activeTab] || []).filter(it =>
-                !q ||
-                (it.displayTitle || "").toLowerCase().includes(q) ||
-                (it.name || "").toLowerCase().includes(q) ||
-                (it.fullNumber || "").toLowerCase().includes(q) ||
-                (it.contactName || "").toLowerCase().includes(q) ||
-                (it.dateStr || "").toLowerCase().includes(q)
-              );
+              const fullFiltered = getFilteredList(activeTab);
 
               if (fullFiltered.length === 0) {
                 container.innerHTML = `<div style="text-align:center;color:#64748b;padding:26px;font-weight:800;">اس فولڈر میں کوئی فائل نہیں ملی۔ اوپر 🔄 ریفریش دبائیں یا اجازت چیک کریں۔</div>`;
@@ -2272,8 +2462,9 @@ jobs:
                       <div class="grid-body">
                         <div class="grid-name">${it.name}</div>
                         <div class="grid-btns">
-                          <button type="button" style="background:#16a34a;" onclick='openPhotoViewer(${JSON.stringify(fullUrl)}, ${JSON.stringify(it.name)})'>👁 دیکھیں</button>
+                          <button type="button" style="background:#16a34a;" onclick='openPhotoViewer(${JSON.stringify(fullUrl)}, ${JSON.stringify(it.name)})'>👁</button>
                           <button type="button" style="background:#475569;" onclick='shareFile(${JSON.stringify(it.path)})'>📤</button>
+                          <button type="button" style="background:#dc2626;" onclick='askDeleteFile(${JSON.stringify(it.path)}, ${JSON.stringify(it.name)})'>🗑️</button>
                         </div>
                       </div>
                     </div>
@@ -2306,8 +2497,9 @@ jobs:
                         <div class="m-meta">📅 ${it.dateStr} | ${it.callType || "کال ریکارڈ"} | ${it.sizeKb} KB</div>
                       </div>
                       <div class="m-btns">
-                        <button type="button" class="icon-act act-play" onclick="playFromTabIndex('calls', ${idx})">▶</button>
+                        <button type="button" class="icon-act act-play" onclick='playExactFile("calls", ${JSON.stringify(it.path)})'>▶</button>
                         <button type="button" class="icon-act act-share" onclick='shareFile(${JSON.stringify(it.path)})'>📤</button>
+                        <button type="button" class="icon-act act-del" onclick='askDeleteFile(${JSON.stringify(it.path)}, ${JSON.stringify(titleText)})'>🗑️</button>
                       </div>
                     </div>
                   `;
@@ -2320,8 +2512,9 @@ jobs:
                         <div class="m-meta">📅 ${it.dateStr} | ${it.sizeKb} KB</div>
                       </div>
                       <div class="m-btns">
-                        <button type="button" class="icon-act act-play" onclick="playFromTabIndex('audio', ${idx})">▶</button>
+                        <button type="button" class="icon-act act-play" onclick='playExactFile("audio", ${JSON.stringify(it.path)})'>▶</button>
                         <button type="button" class="icon-act act-share" onclick='shareFile(${JSON.stringify(it.path)})'>📤</button>
+                        <button type="button" class="icon-act act-del" onclick='askDeleteFile(${JSON.stringify(it.path)}, ${JSON.stringify(titleText)})'>🗑️</button>
                       </div>
                     </div>
                   `;
